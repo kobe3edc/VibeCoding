@@ -30,14 +30,36 @@ export interface Fall {
   isNew: boolean;
 }
 
+/**
+ * Cell obstacles. ice: the tile on it matches normally; each clear on the cell removes one layer.
+ * chain: the tile can't be swapped or fall; the first clear breaks the chain instead of the tile.
+ * crate: the cell holds no tile; a match next to it, or a special hitting it, removes one layer.
+ * Tiles fall straight past chained cells and crates.
+ */
+export type ObstacleKind = 'ice' | 'chain' | 'crate';
+
+export interface ObstacleHit {
+  pos: Pos;
+  kind: ObstacleKind;
+  /** Layers left on this cell after the hit (0 = gone). */
+  left: number;
+}
+
 export interface Step {
   combo: number;
   cleared: { pos: Pos; tile: Tile }[];
   created: { pos: Pos; tile: Tile }[];
   effects: Effect[];
   falls: Fall[];
+  hits: ObstacleHit[];
   score: number;
 }
+
+/**
+ * Layout rows, one char per cell: `.` empty, `i`/`I` ice with 1/2 layers, `c` chain,
+ * `k` chain on 1-layer ice, `x`/`X` crate with 1/2 layers.
+ */
+export type Layout = string[];
 
 export interface MoveResult {
   valid: boolean;
@@ -52,6 +74,7 @@ export const SPECIAL_CREATE_BONUS: Record<Special, number> = {
   bomb: 200,
   rainbow: 400,
 };
+export const OBSTACLE_HIT_SCORE = 60;
 
 type Rng = () => number;
 
@@ -85,16 +108,27 @@ export class Board {
   readonly cols: number;
   readonly numColors: number;
   grid: (Tile | null)[][];
+  ice: number[][];
+  chain: boolean[][];
+  crate: number[][];
   private nextId = 1;
   private rng: Rng;
 
-  constructor(rows: number, cols: number, numColors: number, rng: Rng = Math.random) {
+  constructor(rows: number, cols: number, numColors: number, rng: Rng = Math.random, layout?: Layout) {
     this.rows = rows;
     this.cols = cols;
     this.numColors = numColors;
     this.rng = rng;
     this.grid = [];
+    const at = (r: number, c: number) => layout?.[r]?.[c] ?? '.';
+    this.ice = this.makeLayer((r, c) => ({ i: 1, I: 2, k: 1 })[at(r, c)] ?? 0);
+    this.chain = this.makeLayer((r, c) => at(r, c) === 'c' || at(r, c) === 'k');
+    this.crate = this.makeLayer((r, c) => ({ x: 1, X: 2 })[at(r, c)] ?? 0);
     this.fillInitial();
+  }
+
+  private makeLayer<T>(f: (r: number, c: number) => T): T[][] {
+    return Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.cols }, (_, c) => f(r, c)));
   }
 
   /** Deep copy for look-ahead (hints, simulation). Refills use `rng`, so they won't match the real board. */
@@ -102,8 +136,27 @@ export class Board {
     const b = Object.create(Board.prototype) as Board;
     Object.assign(b, this);
     b.grid = this.grid.map((row) => row.map((t) => (t ? { ...t } : null)));
+    b.ice = this.ice.map((row) => [...row]);
+    b.chain = this.chain.map((row) => [...row]);
+    b.crate = this.crate.map((row) => [...row]);
     b.rng = rng;
     return b;
+  }
+
+  /** Cells whose tile can move (swap / fall). */
+  isOpen(r: number, c: number): boolean {
+    return this.crate[r][c] <= 0 && !this.chain[r][c];
+  }
+
+  /** Cells left of a kind (ice counts cells, not layers). */
+  countObstacles(kind: ObstacleKind): number {
+    let n = 0;
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (kind === 'ice' ? this.ice[r][c] > 0 : kind === 'chain' ? this.chain[r][c] : this.crate[r][c] > 0) n++;
+      }
+    }
+    return n;
   }
 
   get(r: number, c: number): Tile | null {
@@ -126,12 +179,16 @@ export class Board {
         const row: (Tile | null)[] = [];
         this.grid.push(row);
         for (let c = 0; c < this.cols; c++) {
+          if (this.crate[r][c] > 0) {
+            row.push(null);
+            continue;
+          }
           let color: number;
           do {
             color = this.randomColor();
           } while (
-            (c >= 2 && row[c - 1]!.color === color && row[c - 2]!.color === color) ||
-            (r >= 2 && this.grid[r - 1][c]!.color === color && this.grid[r - 2][c]!.color === color)
+            (c >= 2 && row[c - 1]?.color === color && row[c - 2]?.color === color) ||
+            (r >= 2 && this.grid[r - 1][c]?.color === color && this.grid[r - 2][c]?.color === color)
           );
           row.push(this.newTile(color));
         }
@@ -155,7 +212,7 @@ export class Board {
     if (!this.isAdjacent(a, b)) return { valid: false, steps: [] };
     const ta = this.get(a.r, a.c);
     const tb = this.get(b.r, b.c);
-    if (!ta || !tb) return { valid: false, steps: [] };
+    if (!ta || !tb || !this.isOpen(a.r, a.c) || !this.isOpen(b.r, b.c)) return { valid: false, steps: [] };
 
     this.swapCells(a, b);
 
@@ -244,9 +301,9 @@ export class Board {
     return null;
   }
 
-  /** Hammer prop: smash one tile (specials detonate). */
+  /** Hammer prop: smash one tile (specials detonate) or one obstacle layer. */
   hammer(p: Pos): Step[] {
-    if (!this.get(p.r, p.c)) return [];
+    if (!this.inBounds(p.r, p.c) || (!this.get(p.r, p.c) && this.crate[p.r][p.c] <= 0)) return [];
     const cells = new Set<number>([key(p.r, p.c)]);
     return this.resolve({ cells, effects: [{ kind: 'hammer', pos: p }], preTriggered: new Set() }, []);
   }
@@ -400,7 +457,8 @@ export class Board {
       let cells: Set<number>;
       let effects: Effect[];
       let triggered: Set<number>;
-      let creates: { pos: Pos; special: Special; color: number }[] = [];
+      let creates: { pos: Pos; special: Special; color: number; cells: Pos[] }[] = [];
+      const matched: Pos[] = [];
       let bonus = 0;
 
       if (pending) {
@@ -416,8 +474,9 @@ export class Board {
         triggered = new Set();
         for (const g of groups) {
           for (const p of g.cells) cells.add(key(p.r, p.c));
+          matched.push(...g.cells);
           if (g.create) {
-            creates.push({ ...g.create, color: g.create.special === 'rainbow' ? -1 : g.color });
+            creates.push({ ...g.create, color: g.create.special === 'rainbow' ? -1 : g.color, cells: g.cells });
             bonus += SPECIAL_CREATE_BONUS[g.create.special];
           }
         }
@@ -426,23 +485,49 @@ export class Board {
       this.expand(cells, effects, triggered);
 
       const cleared: Step['cleared'] = [];
+      const hits: ObstacleHit[] = [];
+      const cratesHit = new Set<number>();
+      const hitCrate = (r: number, c: number) => {
+        if (!this.inBounds(r, c) || this.crate[r][c] <= 0 || cratesHit.has(key(r, c))) return;
+        cratesHit.add(key(r, c));
+        hits.push({ pos: { r, c }, kind: 'crate', left: --this.crate[r][c] });
+      };
       for (const k of cells) {
         const p = unkey(k);
-        const t = this.grid[p.r][p.c];
-        if (t) {
-          cleared.push({ pos: p, tile: t });
-          this.grid[p.r][p.c] = null;
+        if (this.crate[p.r][p.c] > 0) {
+          hitCrate(p.r, p.c);
+          continue;
         }
+        const t = this.grid[p.r][p.c];
+        if (!t) continue;
+        if (this.chain[p.r][p.c]) {
+          this.chain[p.r][p.c] = false;
+          hits.push({ pos: p, kind: 'chain', left: 0 });
+          continue;
+        }
+        cleared.push({ pos: p, tile: t });
+        this.grid[p.r][p.c] = null;
+        if (this.ice[p.r][p.c] > 0) hits.push({ pos: p, kind: 'ice', left: --this.ice[p.r][p.c] });
+      }
+      for (const p of matched) {
+        hitCrate(p.r - 1, p.c);
+        hitCrate(p.r + 1, p.c);
+        hitCrate(p.r, p.c - 1);
+        hitCrate(p.r, p.c + 1);
       }
       const created: Step['created'] = [];
       for (const cr of creates) {
+        // The preferred cell may still hold a tile whose chain just broke; use another cleared cell.
+        const free = (p: Pos) => !this.grid[p.r][p.c] && this.isOpen(p.r, p.c);
+        const pos = free(cr.pos) ? cr.pos : cr.cells.find(free);
+        if (!pos) continue;
         const t = this.newTile(cr.color, cr.special);
-        this.grid[cr.pos.r][cr.pos.c] = t;
-        created.push({ pos: cr.pos, tile: t });
+        this.grid[pos.r][pos.c] = t;
+        created.push({ pos, tile: t });
       }
       const falls = this.applyGravity();
-      const score = cleared.length * BASE_TILE_SCORE * combo + bonus;
-      steps.push({ combo, cleared, created, effects, falls, score });
+      const score = cleared.length * BASE_TILE_SCORE * combo + bonus + hits.length * OBSTACLE_HIT_SCORE;
+      steps.push({ combo, cleared, created, effects, falls, hits, score });
     }
     return steps;
   }
@@ -450,22 +535,26 @@ export class Board {
   private applyGravity(): Fall[] {
     const falls: Fall[] = [];
     for (let c = 0; c < this.cols; c++) {
-      let write = this.rows - 1;
-      for (let r = this.rows - 1; r >= 0; r--) {
+      // Movable slots, bottom to top; chained cells and crates are skipped over.
+      const open: number[] = [];
+      for (let r = this.rows - 1; r >= 0; r--) if (this.isOpen(r, c)) open.push(r);
+      let w = 0;
+      for (let i = 0; i < open.length; i++) {
+        const r = open[i];
         const t = this.grid[r][c];
         if (!t) continue;
-        if (write !== r) {
-          this.grid[write][c] = t;
+        const to = open[w];
+        if (to !== r) {
+          this.grid[to][c] = t;
           this.grid[r][c] = null;
-          falls.push({ tile: t, fromR: r, toR: write, c, isNew: false });
+          falls.push({ tile: t, fromR: r, toR: to, c, isNew: false });
         }
-        write--;
+        w++;
       }
-      const missing = write + 1;
-      for (let r = write; r >= 0; r--) {
+      for (let i = w; i < open.length; i++) {
         const t = this.newTile(this.randomColor());
-        this.grid[r][c] = t;
-        falls.push({ tile: t, fromR: r - missing, toR: r, c, isNew: true });
+        this.grid[open[i]][c] = t;
+        falls.push({ tile: t, fromR: -1 - (i - w), toR: open[i], c, isNew: true });
       }
     }
     return falls;
@@ -474,7 +563,7 @@ export class Board {
   private wouldMatch(a: Pos, b: Pos): boolean {
     const ta = this.grid[a.r][a.c];
     const tb = this.grid[b.r][b.c];
-    if (!ta || !tb) return false;
+    if (!ta || !tb || !this.isOpen(a.r, a.c) || !this.isOpen(b.r, b.c)) return false;
     if (ta.special === 'rainbow' || tb.special === 'rainbow') return true;
     if (ta.special !== 'none' && tb.special !== 'none') return true;
     this.swapCells(a, b);
@@ -509,20 +598,29 @@ export class Board {
   }
 
   /** Rearrange existing tiles so there is no immediate match and at least one move. */
-  shuffle(): void {
+  shuffle(depth = 0): void {
+    const cells: Pos[] = [];
     const tiles: Tile[] = [];
-    for (const row of this.grid) for (const t of row) if (t) tiles.push(t);
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const t = this.grid[r][c];
+        if (t && this.isOpen(r, c)) {
+          cells.push({ r, c });
+          tiles.push(t);
+        }
+      }
+    }
     for (let attempt = 0; attempt < 300; attempt++) {
       for (let i = tiles.length - 1; i > 0; i--) {
         const j = Math.floor(this.rng() * (i + 1));
         [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
       }
-      let i = 0;
-      for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) this.grid[r][c] = tiles[i++];
+      cells.forEach((p, i) => (this.grid[p.r][p.c] = tiles[i]));
       if (this.findRuns().length === 0 && this.findMoves().length > 0) return;
     }
+    if (depth >= 20) return;
     // Pathological colour distribution: recolour normal tiles instead.
     for (const t of tiles) if (t.special === 'none') t.color = this.randomColor();
-    if (this.findRuns().length > 0 || this.findMoves().length === 0) this.shuffle();
+    if (this.findRuns().length > 0 || this.findMoves().length === 0) this.shuffle(depth + 1);
   }
 }

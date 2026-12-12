@@ -81,3 +81,61 @@ if (args.json) console.log(JSON.stringify(results));
   check(copy.grid[0][0]!.color !== b.grid[0][0]!.color, 'clone is deep');
   if (!args.json) console.log('rule checks: line special, bomb+bomb, line+line, rainbow, clone ok');
 }
+
+// Obstacles: ice layers, chains, crates, and gravity past fixed cells.
+{
+  const layout = ['........', '........', '........', '...x....', '........', '........', 'c.......', 'I.......'];
+  const b = new Board(8, 8, 6, mulberry32(7), layout);
+  check(b.get(3, 3) === null && b.crate[3][3] === 1, 'crate cell has no tile');
+  check(b.chain[6][0] && b.ice[7][0] === 2, 'layout parsed');
+  assertStable(b);
+  let id = 20000;
+  const set = (r: number, c: number, color: number) => (b.grid[r][c] = { id: id++, color, special: 'none' });
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (b.crate[r][c] === 0) set(r, c, (r * 2 + c * 3 + (r % 2)) % 6);
+  check(b.findGroups([]).length === 0, 'obstacle test pattern has no matches');
+
+  check(!b.trySwap({ r: 6, c: 0 }, { r: 6, c: 1 }).valid, 'chained tile cannot be swapped');
+  check(!b.findMoves().some(([p, q]) => (p.r === 6 && p.c === 0) || (q.r === 6 && q.c === 0)), 'no hint through a chain');
+
+  // Match row 7 cols 0-2 (col 0 sits on 2-layer ice): ice loses one layer.
+  const c7 = b.get(7, 1)!.color;
+  set(7, 0, c7);
+  set(7, 2, b.get(6, 2)!.color);
+  set(6, 2, c7);
+  const iceRes = b.trySwap({ r: 6, c: 2 }, { r: 7, c: 2 });
+  check(iceRes.valid && iceRes.steps[0].hits.some((h) => h.kind === 'ice' && h.left === 1) && b.ice[7][0] === 1, 'ice loses a layer');
+
+  // Matching the chained tile breaks the chain but keeps the tile in place.
+  const chained = b.get(6, 0)!;
+  set(6, 1, chained.color);
+  set(5, 2, chained.color);
+  set(6, 2, (chained.color + 1) % 6);
+  if (b.get(6, 3)?.color === chained.color) set(6, 3, (chained.color + 2) % 6);
+  const chainRes = b.trySwap({ r: 5, c: 2 }, { r: 6, c: 2 });
+  check(chainRes.valid && chainRes.steps[0].hits.some((h) => h.kind === 'chain') && !b.chain[6][0], 'match breaks chain');
+  check(!chainRes.steps[0].cleared.some((cl) => cl.tile.id === chained.id), 'chain break keeps the tile');
+
+  // A match next to the crate removes it; tiles still fill the column around it.
+  b.crate[3][3] = 1;
+  b.grid[3][3] = null;
+  const colr = (b.get(2, 4)!.color + 1) % 6;
+  set(2, 2, colr);
+  set(2, 3, colr);
+  set(1, 4, colr);
+  set(2, 4, (colr + 2) % 6);
+  if (b.get(2, 5)?.color === colr) set(2, 5, (colr + 3) % 6);
+  if (b.get(2, 1)?.color === colr) set(2, 1, (colr + 3) % 6);
+  const crateRes = b.trySwap({ r: 1, c: 4 }, { r: 2, c: 4 });
+  check(crateRes.valid && crateRes.steps[0].hits.some((h) => h.kind === 'crate' && h.left === 0), 'adjacent match breaks crate');
+  check(b.crate[3][3] === 0 && b.get(3, 3) !== null, 'crate cell refills once broken');
+  assertStable(b);
+
+  // Gravity: tiles above a crate land below it.
+  const g = new Board(8, 8, 6, mulberry32(9), ['........', '........', '........', '.X......', '........', '........', '........', '........']);
+  const above = g.get(2, 1)!;
+  g.grid[4][1] = null;
+  (g as unknown as { applyGravity: () => unknown }).applyGravity();
+  check(g.get(4, 1)?.id === above.id, 'tiles fall past a crate');
+  check(g.get(3, 1) === null, 'crate cell stays empty');
+  if (!args.json) console.log('rule checks: ice, chain, crate, gravity past obstacles ok');
+}

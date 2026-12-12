@@ -170,6 +170,128 @@ if (layout) {
   process.exit(failures.length ? 1 : 0);
 }
 
+// ---------- obstacle levels ----------
+if (args.includes('--obstacles')) {
+  const [vw, vh] = (flag('size') ?? '390x844').split('x').map(Number);
+  const ctx = await openPage(vw, vh, video);
+  const { page, errors } = ctx;
+  const h = helpers(ctx);
+  const problems = [];
+  const idle = async () => {
+    for (let i = 0; i < 150; i++) {
+      const st = await page.evaluate(() => {
+        const g = window.__game;
+        if (!g) return null;
+        if (g.ended) return [];
+        if (g.isBusy) return null;
+        return g.debugCheckViews();
+      });
+      if (st) return problems.push(...st);
+      await sleep(100);
+    }
+    failures.push('timed out waiting for idle board');
+  };
+  const move = async () => {
+    await idle();
+    const mv = await page.evaluate(() => window.__game?.debugFindMove());
+    if (!mv) return;
+    await h.swipe(await h.cell(mv[0].r, mv[0].c), await h.cell(mv[1].r, mv[1].c), 300);
+    await idle();
+  };
+  const openLevel = async (id) => {
+    await page.evaluate((id) => window.__phaser.scene.getScene('Map').scrollToLevel(id), id);
+    await sleep(300);
+    await h.tap(`level-${id}`, 800);
+    await page.screenshot({ path: `${out}/obs-L${id}-info.png` });
+    await h.tap('btn-level-go', 2600);
+  };
+  const tips = async (id, expected) => {
+    for (let i = 0; i < expected; i++) {
+      await sleep(400);
+      await page.screenshot({ path: `${out}/obs-L${id}-tip${i + 1}.png` });
+      await h.tap('btn-tip-ok', 600);
+    }
+  };
+
+  await page.goto(url);
+  await page.evaluate(() =>
+    localStorage.setItem('crypto-match-save-v1', JSON.stringify({ unlocked: 30, tutorialDone: true, props: { hammer: 5, shuffle: 3, plus5: 3 } })),
+  );
+  await page.reload();
+  await h.boot();
+  await h.tap('btn-start', 900);
+  await page.screenshot({ path: `${out}/obs-map-bottom.png` });
+  // Drag the map to reveal later levels.
+  const a = await h.toPage(360, 500);
+  await ctx.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: a.x, y: a.y, id: 1 }] });
+  for (let i = 1; i <= 10; i++) {
+    await ctx.cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: a.x, y: a.y + i * 40, id: 1 }] });
+    await sleep(30);
+  }
+  await ctx.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(800);
+  await page.screenshot({ path: `${out}/obs-map-scrolled.png` });
+  await page.evaluate(() => window.__phaser.scene.getScene('Map').scrollToLevel(30));
+  await sleep(300);
+  await page.screenshot({ path: `${out}/obs-map-top.png` });
+
+  await openLevel(7);
+  await tips(7, 1);
+  await idle();
+  await page.screenshot({ path: `${out}/obs-L7.png` });
+  for (let i = 0; i < 4; i++) await move();
+  await page.screenshot({ path: `${out}/obs-L7-after.png` });
+  const iceLeft = await page.evaluate(() => window.__game.board.countObstacles('ice'));
+  console.log('L7 ice left after 4 moves:', iceLeft);
+
+  await h.tap('btn-pause', 600);
+  await h.tap('btn-map', 1200);
+  await openLevel(30);
+  await tips(30, 2); // chain + crate (ice already seen)
+  await idle();
+  await page.screenshot({ path: `${out}/obs-L30.png` });
+  // Swiping a chained tile is refused.
+  const chained = await page.evaluate(() => {
+    const b = window.__game.board;
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 7; c++) if (b.chain[r][c]) return [r, c];
+    return null;
+  });
+  if (chained) {
+    const before = await page.evaluate(() => window.__game.movesLeft);
+    await h.swipe(await h.cell(chained[0], chained[1]), await h.cell(chained[0], chained[1] + 1), 700);
+    const after = await page.evaluate(() => window.__game.movesLeft);
+    if (before !== after) failures.push('chained tile swap used a move');
+  }
+  // Hammer a crate.
+  const crate = await page.evaluate(() => {
+    const b = window.__game.board;
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (b.crate[r][c] > 0) return [r, c, b.crate[r][c]];
+    return null;
+  });
+  await h.tap('prop-hammer', 500);
+  const cc = await h.cell(crate[0], crate[1]);
+  await h.tapAt(cc.x, cc.y, 1200);
+  await idle();
+  const crateAfter = await page.evaluate(([r, c]) => window.__game.board.crate[r][c], crate);
+  if (crateAfter !== crate[2] - 1) failures.push(`hammer did not damage crate (${crate[2]} -> ${crateAfter})`);
+  for (let i = 0; i < 6; i++) await move();
+  await page.screenshot({ path: `${out}/obs-L30-after.png` });
+  const seen = await page.evaluate(() => JSON.parse(localStorage.getItem('crypto-match-save-v1')).seenTips);
+  console.log('seen tips:', seen);
+  if (seen.length !== 3) failures.push('expected 3 obstacle tips seen');
+
+  console.log('view problems:', problems.length ? problems : 'none');
+  console.log('errors:', errors.length ? errors : 'none');
+  if (problems.length) failures.push('view problems');
+  if (errors.length) failures.push('console errors');
+  const vid = page.video();
+  await ctx.context.close();
+  if (vid) console.log('video:', await vid.path());
+  await browser.close();
+  console.log('failures:', failures.length ? failures : 'none');
+  process.exit(failures.length ? 1 : 0);
+}
+
 // ---------- full playthrough ----------
 const [VW, VH] = (flag('size') ?? '390x844').split('x').map(Number);
 const ctx = await openPage(VW, VH, video);

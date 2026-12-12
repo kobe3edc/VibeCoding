@@ -120,7 +120,7 @@ export function button(
 
 /** Full-screen dimmed overlay that swallows input; returns a container centred on screen. */
 export function modal(scene: Phaser.Scene, w: number, h: number, depth = 1000): Phaser.GameObjects.Container {
-  const root = scene.add.container(0, 0).setDepth(depth);
+  const root = scene.add.container(0, 0).setDepth(depth).setName('modal');
   const dim = scene.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.65).setInteractive();
   const box = scene.add.container(W / 2, H / 2);
   const bg = panel(scene, 0, 0, w, h, { fill: 0x1b1240, alpha: 0.97, stroke: NEON.cyan, radius: 32 });
