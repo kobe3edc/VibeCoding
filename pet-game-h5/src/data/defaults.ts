@@ -1,3 +1,7 @@
+import {
+  DEFAULT_MOCK_USER_ID,
+  rollAppearance,
+} from './appearance'
 import type { DailyTask, Friend, GameState } from '../types'
 
 export const EGG_TEMP_MAX = 100
@@ -14,32 +18,23 @@ export const EVO_LEVEL_NEED = 3
 export const HEART_CAP = 30
 export const HEART_INTERVAL_MS = 20_000 // prototype: faster than real 2–4h
 
-export const defaultFriends: Friend[] = [
-  {
-    id: 'f1',
-    name: '小桃',
-    petName: '棉花糖兔',
-    stage: 'grown',
-    helpedToday: false,
-    visitedToday: false,
-  },
-  {
-    id: 'f2',
-    name: '阿柠',
-    petName: '布丁猫',
-    stage: 'baby',
-    helpedToday: false,
-    visitedToday: false,
-  },
-  {
-    id: 'f3',
-    name: '北北',
-    petName: '蜜糖熊',
-    stage: 'evolved',
-    helpedToday: false,
-    visitedToday: false,
-  },
-]
+function makeFriends(): Friend[] {
+  const specs = [
+    { id: 'f1', name: '小桃', stage: 'grown' as const },
+    { id: 'f2', name: '阿柠', stage: 'baby' as const },
+    { id: 'f3', name: '北北', stage: 'evolved' as const },
+  ]
+  return specs.map((s) => {
+    const appearance = rollAppearance(`friend-${s.id}`)
+    return {
+      ...s,
+      petName: appearance.displayName,
+      helpedToday: false,
+      visitedToday: false,
+      appearance,
+    }
+  })
+}
 
 export function makeDailyTasks(): DailyTask[] {
   return [
@@ -94,9 +89,19 @@ export function makeDailyTasks(): DailyTask[] {
   ]
 }
 
-export function createInitialState(): GameState {
+export function createInitialState(mockUserId = DEFAULT_MOCK_USER_ID): GameState {
+  const appearance = rollAppearance(mockUserId)
+  // invite code derived from userId so same user keeps same code
+  const inviteCode =
+    'NUAN' +
+    (appearance.animalIndex.toString(36) + mockUserId.replace(/\D/g, '').slice(-2))
+      .toUpperCase()
+      .slice(0, 4)
+      .padEnd(4, 'X')
+
   return {
-    inviteCode: 'NUAN' + Math.random().toString(36).slice(2, 6).toUpperCase(),
+    mockUserId,
+    inviteCode,
     hearts: 20,
     food: 5,
     evoStone: 1,
@@ -104,7 +109,8 @@ export function createInitialState(): GameState {
     eggTemp: 8,
     eggWarmToday: 0,
     petStage: 'egg',
-    petName: '棉花糖兔',
+    petName: appearance.displayName,
+    appearance,
     hunger: 70,
     mood: 70,
     exp: 0,
@@ -113,7 +119,7 @@ export function createInitialState(): GameState {
     lastCheckinDate: '',
     checkedInToday: false,
     tasks: makeDailyTasks(),
-    friends: defaultFriends,
+    friends: makeFriends(),
     lastHeartCollectAt: Date.now(),
     pendingHearts: 0,
     toastQueue: [],

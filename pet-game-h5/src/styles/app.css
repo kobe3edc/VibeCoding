@@ -592,12 +592,85 @@ button {
   }
 }
 
+.demo-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 0 8px;
+}
+
 .reset-link {
   display: block;
-  margin: 16px auto 8px;
   background: transparent;
   color: var(--ink-soft);
   font-size: 0.78rem;
   font-weight: 700;
   text-decoration: underline;
+}
+
+.trait-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.trait {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(61, 185, 168, 0.12);
+  color: var(--mint-deep);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.trait-evo {
+  background: rgba(240, 180, 41, 0.2);
+  color: #8a6a10;
+}
+
+.user-seed {
+  margin: 0 0 10px;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.evo-note {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 209, 102, 0.22);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #6a5410;
+}
+
+.friend-item-rich {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.friend-mini-pet {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.friend-mini-pet .pet,
+.friend-mini-pet .egg {
+  width: 56px;
+  height: 56px;
+  animation: none;
+}
+
+.friend-actions {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  justify-content: flex-end;
+  margin-top: 4px;
 }

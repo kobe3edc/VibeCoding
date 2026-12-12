@@ -1,3 +1,5 @@
+import type { PetAppearance } from './data/appearance'
+
 export type PetStage = 'none' | 'egg' | 'baby' | 'grown' | 'evolved'
 export type TabId = 'home' | 'tasks' | 'friends' | 'share'
 
@@ -8,6 +10,7 @@ export interface Friend {
   stage: Exclude<PetStage, 'none' | 'egg'>
   helpedToday: boolean
   visitedToday: boolean
+  appearance: PetAppearance
 }
 
 export interface DailyTask {
@@ -24,6 +27,7 @@ export interface DailyTask {
 }
 
 export interface GameState {
+  mockUserId: string
   inviteCode: string
   hearts: number
   food: number
@@ -33,6 +37,7 @@ export interface GameState {
   eggWarmToday: number
   petStage: PetStage
   petName: string
+  appearance: PetAppearance
   hunger: number
   mood: number
   exp: number

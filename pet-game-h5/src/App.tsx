@@ -23,6 +23,9 @@ export default function App() {
   const points = useGameStore((s) => s.points)
   const tick = useGameStore((s) => s.tick)
   const resetDemo = useGameStore((s) => s.resetDemo)
+  const switchMockUser = useGameStore((s) => s.switchMockUser)
+  const mockUserId = useGameStore((s) => s.mockUserId)
+  const petLabel = useGameStore((s) => s.appearance.displayName)
 
   useEffect(() => {
     tick()
@@ -35,7 +38,7 @@ export default function App() {
       <header className="top-bar">
         <div className="brand">
           暖暖孵宠
-          <span>H5 原型 · 无真实支付/链上</span>
+          <span>H5 原型 · 50 造型 · {mockUserId}</span>
         </div>
         <div className="res-row">
           <span className="chip">❤ {hearts}</span>
@@ -52,9 +55,14 @@ export default function App() {
         {tab === 'tasks' && <TasksPanel />}
         {tab === 'friends' && <FriendsPanel />}
         {tab === 'share' && <SharePanel />}
-        <button className="reset-link" type="button" onClick={resetDemo}>
-          重置演示进度
-        </button>
+        <div className="demo-links">
+          <button className="reset-link" type="button" onClick={resetDemo}>
+            重置进度（同用户）
+          </button>
+          <button className="reset-link" type="button" onClick={switchMockUser}>
+            换用户看造型（当前将孵 {petLabel}）
+          </button>
+        </div>
       </main>
 
       <nav className="nav" aria-label="主导航">

@@ -1,4 +1,11 @@
 import { useState } from 'react'
+import {
+  ACCESSORY_LABELS,
+  appearanceTraits,
+  evolvedDisplayName,
+  getPalette,
+  PATTERN_LABELS,
+} from '../data/appearance'
 import { EVO_LEVEL_NEED, EXP_PER_LEVEL, WARM_DAILY_LIMIT } from '../data/defaults'
 import { useGameStore } from '../store/useGameStore'
 import { PetVisual } from './PetVisual'
@@ -7,6 +14,8 @@ export function HomePanel() {
   const [happy, setHappy] = useState(false)
   const [hot, setHot] = useState(false)
   const state = useGameStore()
+  const pal = getPalette(state.appearance.paletteId)
+  const traits = appearanceTraits(state.appearance)
 
   const flashHappy = () => {
     setHappy(true)
@@ -30,6 +39,7 @@ export function HomePanel() {
   }
 
   const isEgg = state.petStage === 'egg' || state.petStage === 'none'
+  const evolved = state.petStage === 'evolved'
   const stageLabel =
     state.petStage === 'egg'
       ? '孵化中'
@@ -37,27 +47,64 @@ export function HomePanel() {
         ? '幼年'
         : state.petStage === 'grown'
           ? '成长期'
-          : state.petStage === 'evolved'
+          : evolved
             ? '进化形态'
             : '未开始'
+
+  const titleName = isEgg
+    ? '神秘蛋'
+    : evolved
+      ? evolvedDisplayName(state.appearance)
+      : state.appearance.displayName
 
   return (
     <>
       <div className="scene">
         <div className="ground" />
         <div className="pet-stage">
-          <PetVisual stage={state.petStage} happy={happy} hot={hot} />
+          <PetVisual
+            stage={state.petStage}
+            appearance={state.appearance}
+            happy={happy}
+            hot={hot}
+            evolvedLook={evolved}
+          />
         </div>
       </div>
 
       <div className="status-card">
         <div className="status-title">
           <div>
-            {isEgg ? '神秘蛋' : state.petName}
+            {titleName}
             <small style={{ marginLeft: 8 }}>{stageLabel}</small>
           </div>
           {!isEgg && <small>Lv.{state.level}</small>}
         </div>
+
+        <div className="trait-row" aria-label="造型差异">
+          {isEgg ? (
+            <>
+              <span className="trait">破壳将是·{state.appearance.animalName}</span>
+              <span className="trait">配色·{pal.label}</span>
+              <span className="trait">花纹·{PATTERN_LABELS[state.appearance.pattern]}</span>
+            </>
+          ) : (
+            <>
+              {traits.map((t) => (
+                <span className="trait" key={t}>
+                  {t}
+                </span>
+              ))}
+              {evolved && (
+                <span className="trait trait-evo">觉醒光效 + 星冠强化</span>
+              )}
+            </>
+          )}
+        </div>
+
+        <p className="user-seed">
+          用户 {state.mockUserId} · 造型由种子锁定（重进不变）
+        </p>
 
         {isEgg ? (
           <>
@@ -74,6 +121,7 @@ export function HomePanel() {
             <p className="hint">
               点「暖蛋」加速破壳；也可去「分享」喊好友助力。今日暖蛋{' '}
               {state.eggWarmToday}/{WARM_DAILY_LIMIT}
+              。蛋壳配色已暗示你的专属造型。
             </p>
             <div className="actions">
               <button className="btn btn-primary" type="button" onClick={onWarm}>
@@ -124,6 +172,12 @@ export function HomePanel() {
                 {state.exp}/{EXP_PER_LEVEL}
               </span>
             </div>
+            {evolved && (
+              <p className="evo-note">
+                进化差异：名称变为「{evolvedDisplayName(state.appearance)}」；体型更大、配色更亮，并固定星冠光效（配件仍为
+                {ACCESSORY_LABELS[state.appearance.accessory]}）。
+              </p>
+            )}
             <div className="actions">
               <button className="btn btn-primary" type="button" onClick={onFeed}>
                 喂食（粮 -1）
@@ -149,7 +203,7 @@ export function HomePanel() {
               </button>
             </div>
             <p className="hint">
-              温度满即破壳；喂养升级后可用进化石完成一次进化。爱心币会慢慢产出。
+              50 种动物 × 配色/花纹/配件组合；同一用户重进造型不变。可用底部「换用户」看差异。
             </p>
           </>
         )}

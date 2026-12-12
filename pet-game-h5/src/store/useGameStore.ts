@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {
+  evolvedDisplayName,
+  nextMockUserId,
+} from '../data/appearance'
+import {
   CHECKIN_REWARDS,
   createInitialState,
   EGG_TEMP_MAX,
@@ -39,6 +43,7 @@ type Actions = {
   visitFriend: (friendId: string) => void
   applyInviteCode: (code: string) => void
   resetDemo: () => void
+  switchMockUser: () => void
 }
 
 function todayStr() {
@@ -53,6 +58,14 @@ function bumpTaskInState(state: GameState, id: string, by = 1): Partial<GameStat
     return { ...t, progress, done: progress >= t.target }
   })
   return { tasks }
+}
+
+function hatchPatch(s: GameState): Partial<GameState> {
+  return {
+    petStage: 'baby',
+    eggTemp: EGG_TEMP_MAX,
+    petName: s.appearance.displayName,
+  }
 }
 
 export const useGameStore = create<GameState & Actions>()(
@@ -77,23 +90,20 @@ export const useGameStore = create<GameState & Actions>()(
             pending = Math.min(HEART_CAP, pending + gained)
           }
         }
-        // slow decay for demo feel
         let hunger = s.hunger
         let mood = s.mood
         if (s.petStage === 'baby' || s.petStage === 'grown' || s.petStage === 'evolved') {
           hunger = Math.max(12, hunger - 0.15)
           mood = Math.max(12, mood - 0.08)
         }
-        // auto warm a bit for first egg so newbie finishes fast
         let eggTemp = s.eggTemp
         if (s.petStage === 'egg' && eggTemp < EGG_TEMP_MAX) {
           eggTemp = Math.min(EGG_TEMP_MAX, eggTemp + 0.35)
         }
         const patch: Partial<GameState> = { pendingHearts: pending, hunger, mood, eggTemp }
         if (s.petStage === 'egg' && eggTemp >= EGG_TEMP_MAX) {
-          patch.petStage = 'baby'
-          patch.eggTemp = EGG_TEMP_MAX
-          get().pushToast('破壳啦！棉花糖兔出生了')
+          Object.assign(patch, hatchPatch(s))
+          get().pushToast(`破壳啦！${s.appearance.displayName} 出生了`)
         }
         set(patch)
       },
@@ -114,8 +124,8 @@ export const useGameStore = create<GameState & Actions>()(
           eggWarmToday: s.eggWarmToday + 1,
         }
         if (eggTemp >= EGG_TEMP_MAX) {
-          patch.petStage = 'baby'
-          get().pushToast('破壳成功！摸摸你的新朋友吧')
+          Object.assign(patch, hatchPatch(s))
+          get().pushToast(`破壳成功！遇见 ${s.appearance.displayName}`)
         } else {
           get().pushToast(`暖蛋 +${WARM_PER_TAP}，温度 ${Math.floor(eggTemp)}%`)
         }
@@ -132,8 +142,8 @@ export const useGameStore = create<GameState & Actions>()(
           points: s.points + 1,
         }
         if (eggTemp >= EGG_TEMP_MAX) {
-          patch.petStage = 'baby'
-          get().pushToast(`${fromName} 帮你暖破壳了！`)
+          Object.assign(patch, hatchPatch(s))
+          get().pushToast(`${fromName} 帮你暖破壳了！${s.appearance.displayName}`)
         } else {
           get().pushToast(`${fromName} 帮你暖蛋 +${HELP_WARM}`)
         }
@@ -227,14 +237,16 @@ export const useGameStore = create<GameState & Actions>()(
           get().pushToast('需要 1 颗进化石（签到第 7 天或任务可得）')
           return
         }
+        const evoName = evolvedDisplayName(s.appearance)
         set({
           evoStone: s.evoStone - 1,
           petStage: 'evolved',
           evolvedOnce: true,
           mood: 100,
           points: s.points + 15,
+          petName: evoName,
         })
-        get().pushToast('进化成功！棉花糖兔变身啦 +15 积分')
+        get().pushToast(`进化成功！${evoName} +15 积分`)
       },
 
       checkin: () => {
@@ -348,13 +360,22 @@ export const useGameStore = create<GameState & Actions>()(
       },
 
       resetDemo: () => {
-        const fresh = createInitialState()
+        const fresh = createInitialState(get().mockUserId)
         set({ ...fresh, tasks: makeDailyTasks() })
-        get().pushToast('已重置为新手演示状态')
+        get().pushToast(`已重置（用户 ${fresh.mockUserId}，造型不变）`)
+      },
+
+      switchMockUser: () => {
+        const next = nextMockUserId(get().mockUserId)
+        const fresh = createInitialState(next)
+        set({ ...fresh, tasks: makeDailyTasks() })
+        get().pushToast(
+          `切换用户 ${next} → 将孵出 ${fresh.appearance.displayName}`,
+        )
       },
     }),
     {
-      name: 'nuan-pet-game-v1',
+      name: 'nuan-pet-game-v2',
       partialize: (s) => {
         const { toastQueue: _t, ...rest } = s
         return rest
