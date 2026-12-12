@@ -292,6 +292,120 @@ if (args.includes('--obstacles')) {
   process.exit(failures.length ? 1 : 0);
 }
 
+// ---------- endless + timed modes ----------
+if (args.includes('--modes')) {
+  const [vw, vh] = (flag('size') ?? '390x844').split('x').map(Number);
+  const ctx = await openPage(vw, vh, video);
+  const { page, errors } = ctx;
+  const h = helpers(ctx);
+  const problems = [];
+  const idle = async () => {
+    for (let i = 0; i < 150; i++) {
+      const st = await page.evaluate(() => {
+        const g = window.__game;
+        if (!g) return null;
+        if (g.ended) return [];
+        if (g.isBusy) return null;
+        return g.debugCheckViews();
+      });
+      if (st) return problems.push(...st);
+      await sleep(100);
+    }
+    failures.push('timed out waiting for idle board');
+  };
+  const move = async () => {
+    await idle();
+    const mv = await page.evaluate(() => (window.__game?.ended ? null : window.__game?.debugFindMove()));
+    if (!mv) return;
+    await h.swipe(await h.cell(mv[0].r, mv[0].c), await h.cell(mv[1].r, mv[1].c), 250);
+    await idle();
+  };
+  const saveData = () => page.evaluate(() => JSON.parse(localStorage.getItem('crypto-match-save-v1') ?? '{}'));
+
+  await page.goto(url);
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await h.boot();
+  await page.screenshot({ path: `${out}/modes-menu.png` });
+
+  // Endless
+  await h.tap('btn-endless', 2400);
+  await page.screenshot({ path: `${out}/endless-intro.png` });
+  await h.tap('btn-tip-ok', 500);
+  await h.tap('btn-tip-ok', 500);
+  await idle();
+  mark('endless');
+  for (let i = 0; i < 5; i++) await move();
+  const e1 = await page.evaluate(() => ({ blocked: window.__game.board.countObstacles('crate') + window.__game.board.countObstacles('chain'), moves: window.__game.movesMade }));
+  console.log('endless after 5 moves:', e1);
+  if (e1.blocked < 1) failures.push('endless did not spawn obstacles within 5 moves');
+  // Jump the score to stage 3, then a move triggers the stage-up (6 colours, chains).
+  await page.evaluate(() => (window.__game.score = 9000));
+  await move();
+  const stage = await page.evaluate(() => window.__game.stage);
+  console.log('endless stage after score jump:', stage);
+  if (stage < 3) failures.push('endless stage did not ramp');
+  for (let i = 0; i < 3; i++) await move();
+  await page.screenshot({ path: `${out}/endless-play.png` });
+  // Fill the board with obstacles; the next turn ends the run.
+  await page.evaluate(async () => {
+    const g = window.__game;
+    g.busy = true;
+    await g.debugSpawn(20);
+    await g.afterModeMove();
+  });
+  await sleep(2500);
+  await page.screenshot({ path: `${out}/endless-result.png` });
+  const s1 = await saveData();
+  console.log('endless best:', s1.modeBest, 'stage', s1.endlessBestStage);
+  if (!(s1.modeBest?.endless > 0)) failures.push('endless best not saved');
+  await idle();
+  await h.tap('btn-home', 1500);
+  await page.screenshot({ path: `${out}/modes-menu-after-endless.png` });
+
+  // Timed
+  await h.tap('btn-timed', 2400);
+  await idle();
+  mark('timed');
+  const t0s = await page.evaluate(() => window.__game.timeLeft);
+  for (let i = 0; i < 5; i++) await move();
+  await page.screenshot({ path: `${out}/timed-play.png` });
+  const t1s = await page.evaluate(() => ({ left: window.__game.timeLeft, bonus: window.__game.bonusTotal }));
+  console.log('timed:', t0s.toFixed(1), '->', t1s.left.toFixed(1), 's, bonus', t1s.bonus);
+  if (!(t1s.left < t0s)) failures.push('timer not running');
+  // Pause freezes the clock.
+  await h.tap('btn-pause', 600);
+  const p1 = await page.evaluate(() => window.__game.timeLeft);
+  await sleep(1500);
+  const p2 = await page.evaluate(() => window.__game.timeLeft);
+  if (Math.abs(p1 - p2) > 0.05) failures.push('timer runs while paused');
+  await h.tap('btn-resume', 500);
+  await page.evaluate(() => (window.__game.timeLeft = 4));
+  await move();
+  await sleep(5500);
+  await page.screenshot({ path: `${out}/timed-result.png` });
+  const s2 = await saveData();
+  console.log('timed best:', s2.modeBest);
+  if (!(s2.modeBest?.timed > 0)) failures.push('timed best not saved');
+  await h.tap('btn-again', 2600);
+  const again = await page.evaluate(() => ({ left: window.__game.timeLeft, ended: window.__game.ended, mode: window.__game.mode }));
+  if (again.mode !== 'timed' || again.ended || again.left < 85) failures.push('play again did not restart timed mode');
+  await h.tap('btn-pause', 600);
+  await h.tap('btn-home', 1500);
+  await page.screenshot({ path: `${out}/modes-menu-final.png` });
+
+  console.log('view problems:', problems.length ? problems : 'none');
+  console.log('errors:', errors.length ? errors : 'none');
+  if (problems.length) failures.push('view problems');
+  if (errors.length) failures.push('console errors');
+  const vid = page.video();
+  await ctx.context.close();
+  if (vid) console.log('video:', await vid.path());
+  await browser.close();
+  console.log('failures:', failures.length ? failures : 'none');
+  process.exit(failures.length ? 1 : 0);
+}
+
 // ---------- full playthrough ----------
 const [VW, VH] = (flag('size') ?? '390x844').split('x').map(Number);
 const ctx = await openPage(VW, VH, video);
