@@ -6,8 +6,10 @@ import {
   getPalette,
   PATTERN_LABELS,
 } from '../data/appearance'
+import { COPY } from '../data/copy'
 import { EVO_LEVEL_NEED, EXP_PER_LEVEL, WARM_DAILY_LIMIT } from '../data/defaults'
 import { useGameStore } from '../store/useGameStore'
+import { BirthCertificate } from './BirthCertificate'
 import { PetVisual } from './PetVisual'
 
 export function HomePanel() {
@@ -81,15 +83,16 @@ export function HomePanel() {
           {!isEgg && <small>Lv.{state.level}</small>}
         </div>
 
-        <div className="trait-row" aria-label="造型差异">
+        <div className="trait-row" aria-label="专属造型">
           {isEgg ? (
             <>
-              <span className="trait">破壳将是·{state.appearance.animalName}</span>
-              <span className="trait">配色·{pal.label}</span>
-              <span className="trait">花纹·{PATTERN_LABELS[state.appearance.pattern]}</span>
+              <span className="trait">专属造型预告·{state.appearance.animalName}</span>
+              <span className="trait">专属配色·{pal.label}</span>
+              <span className="trait">专属花纹·{PATTERN_LABELS[state.appearance.pattern]}</span>
             </>
           ) : (
             <>
+              <span className="trait">你的专属造型</span>
               {traits.map((t) => (
                 <span className="trait" key={t}>
                   {t}
@@ -103,7 +106,7 @@ export function HomePanel() {
         </div>
 
         <p className="user-seed">
-          用户 {state.mockUserId} · 造型由种子锁定（重进不变）
+          {isEgg ? COPY.eggHint : `专属造型已生成 · ${state.mockUserId}`}
         </p>
 
         {isEgg ? (
@@ -203,11 +206,23 @@ export function HomePanel() {
               </button>
             </div>
             <p className="hint">
-              50 种动物 × 配色/花纹/配件组合；同一用户重进造型不变。可用底部「换用户」看差异。
+              {COPY.brandTagline}。同一用户重进仍是这只专属造型；底部「换用户」可看不同结果。
             </p>
           </>
         )}
       </div>
+
+      {!isEgg && (
+        <BirthCertificate
+          appearance={state.appearance}
+          stage={state.petStage}
+          petCode={state.petCode}
+          hatchDate={state.hatchDate}
+          helpers={state.hatchHelpers}
+          inviteCode={state.inviteCode}
+          evolved={evolved}
+        />
+      )}
     </>
   )
 }

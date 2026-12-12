@@ -38,7 +38,7 @@ export default function App() {
       <header className="top-bar">
         <div className="brand">
           暖暖孵宠
-          <span>H5 原型 · 50 造型 · {mockUserId}</span>
+          <span>专属造型 · {mockUserId}</span>
         </div>
         <div className="res-row">
           <span className="chip">❤ {hearts}</span>

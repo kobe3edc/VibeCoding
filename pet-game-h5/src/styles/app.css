@@ -674,3 +674,75 @@ button {
   justify-content: flex-end;
   margin-top: 4px;
 }
+
+.birth-card {
+  margin-top: 12px;
+}
+
+.birth-layout {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.birth-pet {
+  width: 88px;
+  height: 96px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.birth-pet .pet,
+.birth-pet .egg {
+  width: 88px;
+  height: 96px;
+  animation: none;
+}
+
+.birth-name {
+  margin: 0 0 8px;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.birth-list {
+  margin: 0;
+  padding-left: 1.1em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.birth-list li {
+  margin: 3px 0;
+}
+
+.birth-invite {
+  margin: 10px 0 0;
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--mint-deep);
+}
+
+.share-card-preview {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(61, 185, 168, 0.12), rgba(255, 127, 102, 0.1));
+}
+
+.share-card-label {
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--mint-deep);
+}
+
+.share-card-body {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  line-height: 1.45;
+}

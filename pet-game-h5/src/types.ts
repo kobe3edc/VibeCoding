@@ -52,4 +52,7 @@ export interface GameState {
   toastQueue: string[]
   helpReceived: number
   evolvedOnce: boolean
+  hatchDate: string
+  hatchHelpers: string[]
+  petCode: string
 }

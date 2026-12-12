@@ -263,6 +263,12 @@ export function evolvedDisplayName(a: PetAppearance): string {
   return `${a.displayName}·觉醒`
 }
 
+/** 展示用编号（身份标识，不作稀缺承诺） */
+export function petCodeOf(a: PetAppearance): string {
+  const seed = hashSeed(`code:${a.userId}:${a.animalIndex}:${a.paletteId}`)
+  return `NZ-${String(seed % 1_000_000).padStart(6, '0')}`
+}
+
 /** 默认 mock 用户；换用户可演示不同造型 */
 export const DEFAULT_MOCK_USER_ID = 'mock-user-nuan-001'
 

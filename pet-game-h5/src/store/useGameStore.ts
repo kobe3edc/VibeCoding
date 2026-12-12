@@ -4,6 +4,7 @@ import {
   evolvedDisplayName,
   nextMockUserId,
 } from '../data/appearance'
+import { COPY } from '../data/copy'
 import {
   CHECKIN_REWARDS,
   createInitialState,
@@ -60,11 +61,20 @@ function bumpTaskInState(state: GameState, id: string, by = 1): Partial<GameStat
   return { tasks }
 }
 
-function hatchPatch(s: GameState): Partial<GameState> {
+function hatchPatch(s: GameState, helper?: string): Partial<GameState> {
+  const helpers = helper
+    ? [...new Set([...s.hatchHelpers, helper])]
+    : s.hatchHelpers
+  const d = new Date()
+  const hatchDate =
+    s.hatchDate ||
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return {
     petStage: 'baby',
     eggTemp: EGG_TEMP_MAX,
     petName: s.appearance.displayName,
+    hatchDate,
+    hatchHelpers: helpers,
   }
 }
 
@@ -103,7 +113,7 @@ export const useGameStore = create<GameState & Actions>()(
         const patch: Partial<GameState> = { pendingHearts: pending, hunger, mood, eggTemp }
         if (s.petStage === 'egg' && eggTemp >= EGG_TEMP_MAX) {
           Object.assign(patch, hatchPatch(s))
-          get().pushToast(`破壳啦！${s.appearance.displayName} 出生了`)
+          get().pushToast(COPY.hatchReveal(s.appearance.displayName))
         }
         set(patch)
       },
@@ -125,7 +135,7 @@ export const useGameStore = create<GameState & Actions>()(
         }
         if (eggTemp >= EGG_TEMP_MAX) {
           Object.assign(patch, hatchPatch(s))
-          get().pushToast(`破壳成功！遇见 ${s.appearance.displayName}`)
+          get().pushToast(COPY.hatchReveal(s.appearance.displayName))
         } else {
           get().pushToast(`暖蛋 +${WARM_PER_TAP}，温度 ${Math.floor(eggTemp)}%`)
         }
@@ -136,14 +146,16 @@ export const useGameStore = create<GameState & Actions>()(
         const s = get()
         if (s.petStage !== 'egg') return
         const eggTemp = Math.min(EGG_TEMP_MAX, s.eggTemp + HELP_WARM)
+        const helpers = [...new Set([...s.hatchHelpers, fromName])]
         const patch: Partial<GameState> = {
           eggTemp,
           helpReceived: s.helpReceived + 1,
           points: s.points + 1,
+          hatchHelpers: helpers,
         }
         if (eggTemp >= EGG_TEMP_MAX) {
-          Object.assign(patch, hatchPatch(s))
-          get().pushToast(`${fromName} 帮你暖破壳了！${s.appearance.displayName}`)
+          Object.assign(patch, hatchPatch({ ...s, hatchHelpers: helpers }, fromName))
+          get().pushToast(COPY.hatchWithHelp(fromName, s.appearance.displayName))
         } else {
           get().pushToast(`${fromName} 帮你暖蛋 +${HELP_WARM}`)
         }
@@ -246,7 +258,7 @@ export const useGameStore = create<GameState & Actions>()(
           points: s.points + 15,
           petName: evoName,
         })
-        get().pushToast(`进化成功！${evoName} +15 积分`)
+        get().pushToast(`${COPY.shareEvolve}：${evoName} +15 积分`)
       },
 
       checkin: () => {
@@ -375,7 +387,7 @@ export const useGameStore = create<GameState & Actions>()(
       },
     }),
     {
-      name: 'nuan-pet-game-v2',
+      name: 'nuan-pet-game-v3',
       partialize: (s) => {
         const { toastQueue: _t, ...rest } = s
         return rest

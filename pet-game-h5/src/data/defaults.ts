@@ -1,5 +1,6 @@
 import {
   DEFAULT_MOCK_USER_ID,
+  petCodeOf,
   rollAppearance,
 } from './appearance'
 import type { DailyTask, Friend, GameState } from '../types'
@@ -125,6 +126,9 @@ export function createInitialState(mockUserId = DEFAULT_MOCK_USER_ID): GameState
     toastQueue: [],
     helpReceived: 0,
     evolvedOnce: false,
+    hatchDate: '',
+    hatchHelpers: [],
+    petCode: petCodeOf(appearance),
   }
 }
 
