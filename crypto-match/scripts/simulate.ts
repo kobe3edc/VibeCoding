@@ -5,7 +5,7 @@
 //   casual: greedy half the time, random otherwise — stand-in for a typical player (used for tuning).
 import { readFileSync } from 'node:fs';
 import { Board, mulberry32 } from '../src/core/board.ts';
-import { check, assertStable, playLevel, type Level } from './sim-lib.ts';
+import { check, assertStable, playEndless, playLevel, playTimed, type Level } from './sim-lib.ts';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -41,7 +41,34 @@ for (const bot of bots) {
     }
   }
 }
-if (args.json) console.log(JSON.stringify(results));
+// Endless / timed modes: score spread and run length per bot.
+const modes: Record<string, Record<string, Record<string, number>>> = { endless: {}, timed: {} };
+const modeRuns = Math.max(20, Math.round(runs / 2));
+const pctl = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))];
+for (const bot of bots) {
+  const e = Array.from({ length: modeRuns }, (_, i) => playEndless(900001 + i, bot));
+  const t = Array.from({ length: modeRuns }, (_, i) => playTimed(700001 + i, bot));
+  modes.endless[bot] = {
+    medianScore: pctl(e.map((r) => r.score), 0.5),
+    p90Score: pctl(e.map((r) => r.score), 0.9),
+    medianMoves: pctl(e.map((r) => r.moves), 0.5),
+    medianStage: pctl(e.map((r) => r.stage), 0.5),
+    maxStage: Math.max(...e.map((r) => r.stage)),
+  };
+  modes.timed[bot] = {
+    medianScore: pctl(t.map((r) => r.score), 0.5),
+    p90Score: pctl(t.map((r) => r.score), 0.9),
+    medianSeconds: pctl(t.map((r) => r.seconds), 0.5),
+    maxSeconds: Math.max(...t.map((r) => r.seconds)),
+  };
+  if (!args.json) {
+    const me = modes.endless[bot];
+    const mt = modes.timed[bot];
+    console.log(`[${bot.padEnd(6)}] endless: median ${me.medianScore} pts / ${me.medianMoves} moves / stage ${me.medianStage} (max ${me.maxStage}), p90 ${me.p90Score}`);
+    console.log(`[${bot.padEnd(6)}] timed:   median ${mt.medianScore} pts in ${mt.medianSeconds}s (max ${mt.maxSeconds}s), p90 ${mt.p90Score}`);
+  }
+}
+if (args.json) console.log(JSON.stringify({ ...results, modes }));
 
 // Targeted rule checks on hand-built boards.
 {

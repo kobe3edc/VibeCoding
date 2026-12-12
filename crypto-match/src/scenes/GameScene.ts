@@ -1,7 +1,20 @@
 import Phaser from 'phaser';
 import { Board, type ObstacleHit, type ObstacleKind, type Pos, type Special, type Step, type Tile } from '../core/board';
 import { COINS, COIN_COLORS, COIN_NAMES, LEVELS, OBSTACLE_NAMES, PROP_NAMES, goalText, obstaclesIn, type LevelConfig, type PropId } from '../data/levels';
-import { load, persist, recordWin, useProp } from '../save';
+import { load, persist, recordModeScore, recordWin, useProp } from '../save';
+import {
+  ENDLESS_BLOCK_LIMIT,
+  TIMED_MAX_SECONDS,
+  TIMED_SECONDS,
+  blockedCells,
+  spawnObstacles,
+  spawnPlan,
+  stageFor,
+  stageThreshold,
+  timeBonus,
+  type Mode,
+  type Spawned,
+} from '../core/modes';
 import { play, unlockAudio } from '../audio';
 import { haptic } from '../haptics';
 import { addToggles } from '../settings';
@@ -42,8 +55,21 @@ const SPECIAL_LABEL: Record<Special, string> = {
   rainbow: '彩虹币！',
 };
 
+const MODE_TITLE: Record<Mode, string> = { endless: '无尽模式', timed: '限时模式' };
+
 export class GameScene extends Phaser.Scene {
   private level!: LevelConfig;
+  private mode: Mode | null = null;
+  private timeLeft = 0;
+  private timerRunning = false;
+  private timeUp = false;
+  private lowTimeWarned = false;
+  private bonusTotal = 0;
+  private stage = 1;
+  private movesMade = 0;
+  private sinceSpawn = 0;
+  private dangerWarned = false;
+  private shownSecond = -1;
   private board!: Board;
   private views = new Map<number, TileView>();
   private layer!: Phaser.GameObjects.Container;
@@ -97,8 +123,21 @@ export class GameScene extends Phaser.Scene {
     super('Game');
   }
 
-  init(data: { levelId: number }): void {
-    this.level = LEVELS.find((l) => l.id === data.levelId) ?? LEVELS[0];
+  init(data: { levelId?: number; mode?: Mode }): void {
+    this.mode = data.mode ?? null;
+    this.level = this.mode
+      ? { id: 0, moves: 0, colors: spawnPlan(1).colors + (this.mode === 'timed' ? 1 : 0), goal: { type: 'score', target: 0 }, stars: [1, 2, 3] }
+      : (LEVELS.find((l) => l.id === data.levelId) ?? LEVELS[0]);
+    this.timeLeft = TIMED_SECONDS;
+    this.timerRunning = false;
+    this.timeUp = false;
+    this.lowTimeWarned = false;
+    this.bonusTotal = 0;
+    this.stage = 1;
+    this.movesMade = 0;
+    this.sinceSpawn = 0;
+    this.dangerWarned = false;
+    this.shownSecond = -1;
     this.views = new Map();
     this.emitters = new Map();
     this.movesLeft = this.level.moves;
@@ -168,9 +207,9 @@ export class GameScene extends Phaser.Scene {
 
   private buildTopBar(): void {
     const y = this.top + 50;
-    const title = text(this, W / 2, y, `第 ${this.level.id} 关`, 44);
+    const title = text(this, W / 2, y, this.mode ? MODE_TITLE[this.mode] : `第 ${this.level.id} 关`, 44);
     title.setShadow(0, 0, '#ff3d9a', 14, true, true);
-    const best = load().levels[this.level.id]?.best;
+    const best = this.mode ? load().modeBest[this.mode] : load().levels[this.level.id]?.best;
     text(this, 40, y, best ? `最高 ${best}` : '首次挑战', 24, '#8f86c9', false).setOrigin(0, 0.5);
     button(this, W - 70, y, 92, 64, 'Ⅱ', () => this.openPause(), { color: NEON.purple, fontSize: 30, name: 'btn-pause' });
   }
@@ -182,6 +221,7 @@ export class GameScene extends Phaser.Scene {
     div.lineStyle(2, NEON.panelStroke, 0.6);
     div.lineBetween(190, y - 70, 190, y + 70);
     div.lineBetween(462, y - 70, 462, y + 70);
+    if (this.mode) return this.buildModeHud(y);
 
     this.movesRing = this.add.graphics();
     text(this, 106, y - 36, '剩余步数', 20, '#8f86c9');
@@ -286,7 +326,8 @@ export class GameScene extends Phaser.Scene {
       const frame = this.add.graphics();
       c.add(frame);
       c.add(this.add.image(0, -18, `prop-${id}`).setDisplaySize(86, 86));
-      c.add(text(this, 0, 50, PROP_NAMES[id], 26));
+      c.add(text(this, 0, 50, id === 'plus5' && this.mode === 'timed' ? '+10秒' : PROP_NAMES[id], 26));
+      if (id === 'plus5' && this.mode === 'endless') c.setAlpha(0.4);
       const badge = text(this, 62, -58, '0', 24);
       badge.setBackgroundColor('#ff3d9a').setPadding(10, 2, 10, 2);
       c.add(badge);
@@ -311,6 +352,230 @@ export class GameScene extends Phaser.Scene {
       v.frame.lineStyle(active ? 6 : 3, active ? NEON.gold : NEON.panelStroke, 1);
       v.frame.strokeRoundedRect(-95, -75, 190, 150, 24);
     }
+  }
+
+  // ---------- endless / timed ----------
+
+  private buildModeHud(y: number): void {
+    this.movesRing = this.add.graphics();
+    text(this, 106, y - 36, this.mode === 'timed' ? '剩余时间' : '阶段', 20, '#8f86c9');
+    this.movesText = text(this, 106, y + 14, '', 58, '#2de2e6');
+    this.movesText.setShadow(0, 0, '#2de2e6', 12, true, true);
+
+    text(this, 326, y - 60, '分数', 22, '#8f86c9');
+    this.scoreText = text(this, 326, y - 12, '0', 44);
+    this.progressBar = this.add.graphics();
+    const best = load().modeBest[this.mode!];
+    this.goalTexts.push(text(this, 326, y + 68, best ? `最高 ${best}` : '首次挑战', 18, '#8f86c9'));
+
+    if (this.mode === 'endless') {
+      text(this, 579, y - 60, '障碍', 22, '#8f86c9');
+      this.goalTexts.push(text(this, 579, y - 12, '', 40, '#ffffff'));
+      this.goalTexts.push(text(this, 579, y + 52, '', 20, '#8f86c9'));
+    } else {
+      text(this, 579, y - 60, '连击加时', 22, '#8f86c9');
+      this.goalTexts.push(text(this, 579, y - 12, '+0 秒', 40, '#27e07a'));
+      this.goalTexts.push(text(this, 579, y + 40, '大连击 / 特效\n都能加时间', 18, '#8f86c9'));
+    }
+    this.goalBars.push(this.add.graphics());
+    this.updateModeHud();
+  }
+
+  private updateModeHud(): void {
+    const hudY = this.top + 190;
+    let frac: number;
+    let low = false;
+    if (this.mode === 'timed') {
+      const secs = Math.max(0, Math.ceil(this.timeLeft));
+      this.movesText.setText(`${secs}`);
+      frac = Math.min(1, this.timeLeft / TIMED_SECONDS);
+      low = this.timeLeft <= 10;
+    } else {
+      this.movesText.setText(`${this.stage}`);
+      const a = stageThreshold(this.stage);
+      frac = Math.min(1, (this.score - a) / (stageThreshold(this.stage + 1) - a));
+    }
+    this.movesText.setColor(low ? '#ff3d7f' : '#2de2e6');
+    this.movesRing.clear();
+    this.movesRing.lineStyle(6, low ? 0xff3d7f : NEON.cyan, 0.9);
+    this.movesRing.strokeCircle(106, hudY, 70);
+    this.movesRing.lineStyle(6, 0xffffff, 0.6);
+    this.movesRing.beginPath();
+    this.movesRing.arc(106, hudY, 70, -Math.PI / 2, -Math.PI / 2 + Math.max(0, frac) * Math.PI * 2);
+    this.movesRing.strokePath();
+    if (low && !this.movesPulse && !this.ended && this.timeLeft > 0) {
+      this.movesPulse = this.tweens.add({ targets: this.movesText, scale: 1.18, duration: 380, yoyo: true, repeat: -1 });
+    } else if ((!low || this.ended) && this.movesPulse) {
+      this.movesPulse.stop();
+      this.movesPulse = undefined;
+      this.movesText.setScale(1);
+    }
+
+    this.animateScore();
+    const best = load().modeBest[this.mode!];
+    const pct = best ? Math.min(1, this.score / best) : 0;
+    this.progressBar.clear();
+    this.progressBar.fillStyle(0x0b0620, 1);
+    this.progressBar.fillRoundedRect(216, hudY + 38, 220, 16, 8);
+    this.progressBar.fillStyle(this.score > best && best > 0 ? NEON.green : NEON.gold, 1);
+    if (pct > 0) this.progressBar.fillRoundedRect(216, hudY + 38, Math.max(16, 220 * pct), 16, 8);
+    if (best > 0 && this.score > best) this.goalTexts[0].setText('新纪录！').setColor('#27e07a');
+
+    const bar = this.goalBars[0];
+    bar.clear();
+    if (this.mode === 'endless') {
+      const blocked = blockedCells(this.board);
+      const danger = blocked / ENDLESS_BLOCK_LIMIT;
+      this.goalTexts[1].setText(`${blocked}/${ENDLESS_BLOCK_LIMIT}`).setColor(danger >= 0.75 ? '#ff3d7f' : '#ffffff');
+      const plan = spawnPlan(this.stage);
+      const inMoves = Math.max(1, plan.every - this.sinceSpawn);
+      this.goalTexts[2].setText(`${inMoves} 步后加 ${plan.count} 个`);
+      bar.fillStyle(0x0b0620, 1);
+      bar.fillRoundedRect(579 - 80, hudY + 22, 160, 12, 6);
+      bar.fillStyle(danger >= 0.75 ? 0xff3d7f : danger >= 0.5 ? NEON.gold : NEON.green, 1);
+      if (blocked > 0) bar.fillRoundedRect(579 - 80, hudY + 22, Math.max(12, 160 * Math.min(1, danger)), 12, 6);
+    } else {
+      this.goalTexts[1].setText(`+${this.bonusTotal} 秒`);
+    }
+  }
+
+  update(_time: number, delta: number): void {
+    if (this.mode !== 'timed' || !this.timerRunning || this.paused || this.ended) return;
+    this.timeLeft -= delta / 1000;
+    if (this.timeLeft <= 10 && !this.lowTimeWarned) {
+      this.lowTimeWarned = true;
+      toast(this, '最后 10 秒！', this.by + 330, '#ff3d7f');
+      haptic('warn');
+    }
+    if (this.timeLeft <= 0) {
+      this.timeLeft = 0;
+      this.timerRunning = false;
+      this.timeUp = true;
+      this.updateModeHud();
+      if (!this.busy) void this.finishMode();
+      return;
+    }
+    const sec = Math.ceil(this.timeLeft);
+    if (sec !== this.shownSecond) {
+      this.shownSecond = sec;
+      this.updateModeHud();
+      if (sec <= 5) play('star', 0);
+    }
+  }
+
+  private addTime(seconds: number, label?: string): void {
+    this.timeLeft = Math.min(TIMED_MAX_SECONDS, this.timeLeft + seconds);
+    this.lowTimeWarned = this.timeLeft <= 10;
+    const t = text(this, 106, this.top + 190 - 96, label ?? `+${seconds}秒`, 32, '#27e07a').setDepth(90);
+    t.setStroke('#0b0620', 6);
+    this.tweens.add({ targets: t, y: t.y - 50, alpha: 0, duration: 900, ease: 'Quad.easeOut', onComplete: () => t.destroy() });
+    this.tweens.add({ targets: this.movesText, scale: 1.3, duration: 120, yoyo: true });
+    this.updateModeHud();
+  }
+
+  private async afterModeMove(): Promise<void> {
+    if (this.mode === 'timed') {
+      if (this.timeUp) return this.finishMode();
+    } else {
+      const stage = stageFor(this.score);
+      if (stage > this.stage) {
+        this.stage = stage;
+        this.board.numColors = spawnPlan(stage).colors;
+        toast(this, `第 ${stage} 阶段！障碍更多了`, this.by + 300, '#ffc93c');
+        play('star', 2);
+        haptic('special');
+        this.cameras.main.flash(160, 255, 201, 60, false);
+      }
+      const plan = spawnPlan(this.stage);
+      if (++this.sinceSpawn >= plan.every) {
+        this.sinceSpawn = 0;
+        await this.playSpawn(spawnObstacles(this.board, plan, Math.random));
+      }
+      this.updateModeHud();
+      const blocked = blockedCells(this.board);
+      if (blocked >= ENDLESS_BLOCK_LIMIT) return this.finishMode();
+      if (blocked >= ENDLESS_BLOCK_LIMIT - 5 && !this.dangerWarned) {
+        this.dangerWarned = true;
+        toast(this, '障碍快占满了！', this.by + 360, '#ff3d7f');
+        haptic('warn');
+      } else if (blocked < ENDLESS_BLOCK_LIMIT - 5) this.dangerWarned = false;
+    }
+    if (this.board.findMoves().length === 0) {
+      toast(this, '没有可走的步了，自动洗牌', this.by + 330);
+      await wait(this, 600);
+      await this.animateShuffle();
+      if (this.board.findMoves().length === 0) return this.finishMode();
+    }
+    this.busy = false;
+    this.resetHint();
+  }
+
+  private async playSpawn(spawned: Spawned[]): Promise<void> {
+    if (!spawned.length) return;
+    play('hammer');
+    haptic('bomb');
+    this.cameras.main.shake(120, 0.005);
+    const anims: Promise<void>[] = [];
+    spawned.forEach((sp, i) => {
+      const { x, y } = this.cellXY(sp.pos.r, sp.pos.c);
+      if (sp.removed) {
+        const v = this.views.get(sp.removed.id);
+        if (v) {
+          this.views.delete(sp.removed.id);
+          anims.push(this.popOut(v));
+        }
+      }
+      const key = sp.kind === 'chain' ? 'chain' : `crate${sp.layers}`;
+      const img = this.add.image(x, y - 60, key).setDisplaySize(CELL - 4, CELL - 4).setAlpha(0);
+      const scale = img.scale;
+      img.setScale(scale * 1.8);
+      this.obLayer.add(img);
+      this.obViews.set(this.obKey(sp.kind, sp.pos.r, sp.pos.c), img);
+      anims.push(tweenP(this, { targets: img, y, alpha: 1, scale, duration: 280, delay: i * 70, ease: 'Bounce.easeOut' }));
+    });
+    await Promise.all(anims);
+  }
+
+  private async finishMode(): Promise<void> {
+    if (this.ended) return;
+    this.ended = true;
+    this.timerRunning = false;
+    this.stopHint();
+    this.updateModeHud();
+    const mode = this.mode!;
+    toast(this, mode === 'timed' ? '时间到！' : '棋盘被占满了！', this.by + 300, mode === 'timed' ? '#ffc93c' : '#ff3d7f');
+    haptic('lose');
+    await wait(this, 900);
+    const { newBest, prevBest } = recordModeScore(mode, this.score, this.stage);
+    play(newBest ? 'win' : 'lose');
+    if (newBest) {
+      this.confetti();
+      haptic('win');
+    }
+
+    const m = modal(this, 600, 680);
+    const box = modalBox(m);
+    const title = text(this, 0, -270, mode === 'timed' ? '时间到！' : '挑战结束', 58, '#ffc93c');
+    title.setShadow(0, 0, '#ff9a1f', 18, true, true);
+    box.add(title);
+    box.add(text(this, 0, -195, MODE_TITLE[mode], 28, '#8f86c9'));
+    const scoreT = text(this, 0, -110, '0', 76);
+    box.add(scoreT);
+    this.tweens.addCounter({ from: 0, to: this.score, duration: 900, delay: 150, onUpdate: (tw) => scoreT.setText(`${Math.round(tw.getValue() ?? 0)}`) });
+    box.add(text(this, 0, -35, newBest ? (prevBest ? '新纪录！' : '首个纪录！') : `最高分 ${prevBest}`, 32, newBest ? '#27e07a' : '#8f86c9'));
+    const detail =
+      mode === 'endless'
+        ? `到达第 ${this.stage} 阶段 · 走了 ${this.movesMade} 步`
+        : `连击加时 +${this.bonusTotal} 秒 · 走了 ${this.movesMade} 步`;
+    box.add(text(this, 0, 40, detail, 28, '#ffffff', false));
+    box.add(button(this, 0, 150, 380, 92, '再来一局', () => this.scene.restart({ mode }), { color: NEON.pink, fontSize: 40, name: 'btn-again' }));
+    box.add(button(this, 0, 260, 260, 76, '返回首页', () => this.scene.start('Menu'), { color: NEON.purple, fontSize: 30, name: 'btn-home' }));
+  }
+
+  /** Test hook: drop `count` endless obstacles now (same animation path as the real spawn). */
+  async debugSpawn(count: number): Promise<void> {
+    await this.playSpawn(spawnObstacles(this.board, { ...spawnPlan(this.stage), count }, Math.random));
+    this.updateModeHud();
   }
 
   // ---------- goals & obstacles ----------
@@ -435,9 +700,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** One-time explanation the first time each obstacle kind appears. */
-  private async obstacleTips(): Promise<void> {
+  private async obstacleTips(kinds: ObstacleKind[]): Promise<void> {
     const save = load();
-    for (const kind of obstaclesIn(this.level)) {
+    for (const kind of kinds) {
       const id = `obstacle-${kind}`;
       if (save.seenTips.includes(id)) continue;
       await new Promise<void>((resolve) => {
@@ -517,6 +782,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateHud(): void {
+    if (this.mode) return this.updateModeHud();
     const hudY = this.top + 190;
     this.movesText.setText(`${this.movesLeft}`);
     const low = this.movesLeft <= 5;
@@ -612,17 +878,23 @@ export class GameScene extends Phaser.Scene {
     const cy = this.by + (ROWS * CELL) / 2;
     const banner = this.add.container(W + 400, cy).setDepth(200);
     banner.add(panel(this, 0, 0, 600, 190, { fill: 0x1b1240, alpha: 0.96, stroke: NEON.pink, radius: 30 }));
-    banner.add(text(this, 0, -52, `第 ${this.level.id} 关`, 52, '#ffffff'));
-    banner.add(text(this, 0, 10, goalText(this.level.goal), 32, '#ffc93c'));
-    banner.add(text(this, 0, 58, `${this.level.moves} 步内完成`, 26, '#8f86c9', false));
+    const lines: [string, string, string] = this.mode === 'endless'
+      ? ['无尽模式', '没有步数限制，冲击最高分', `障碍越来越多，占满 ${ENDLESS_BLOCK_LIMIT} 格就结束`]
+      : this.mode === 'timed'
+        ? ['限时模式', `${TIMED_SECONDS} 秒内拿最高分`, '大连击和特效可以加时间']
+        : [`第 ${this.level.id} 关`, goalText(this.level.goal), `${this.level.moves} 步内完成`];
+    banner.add(text(this, 0, -52, lines[0], 52, '#ffffff'));
+    banner.add(text(this, 0, 10, lines[1], 32, '#ffc93c'));
+    banner.add(text(this, 0, 58, lines[2], 26, '#8f86c9', false));
     await wait(this, 350);
     await tweenP(this, { targets: banner, x: W / 2, duration: 380, ease: 'Back.easeOut' });
     await wait(this, 1000);
     await tweenP(this, { targets: banner, x: -400, duration: 300, ease: 'Back.easeIn' });
     banner.destroy();
-    await this.obstacleTips();
+    await this.obstacleTips(this.mode === 'endless' ? ['crate', 'chain'] : obstaclesIn(this.level));
     this.busy = false;
-    if (this.level.id === 1 && !load().tutorialDone) this.showTutorial();
+    if (this.mode === 'timed') this.timerRunning = true;
+    if (this.level.id === 1 && !this.mode && !load().tutorialDone) this.showTutorial();
     else this.resetHint();
   }
 
@@ -695,8 +967,14 @@ export class GameScene extends Phaser.Scene {
     };
     box.add(button(this, 0, -220, 400, 92, '继续游戏', close, { color: NEON.pink, fontSize: 40, name: 'btn-resume' }));
     const y = addToggles(this, box, -110, 90);
-    box.add(button(this, 0, y + 20, 400, 80, '重新开始', () => this.scene.restart({ levelId: this.level.id }), { color: NEON.cyan, fontSize: 32, name: 'btn-restart' }));
-    box.add(button(this, 0, y + 115, 400, 80, '返回地图', () => this.scene.start('Map'), { color: NEON.purple, fontSize: 32, name: 'btn-map' }));
+    box.add(button(this, 0, y + 20, 400, 80, '重新开始', () => this.scene.restart(this.mode ? { mode: this.mode } : { levelId: this.level.id }), { color: NEON.cyan, fontSize: 32, name: 'btn-restart' }));
+    box.add(
+      button(this, 0, y + 115, 400, 80, this.mode ? '返回首页' : '返回地图', () => this.scene.start(this.mode ? 'Menu' : 'Map'), {
+        color: NEON.purple,
+        fontSize: 32,
+        name: this.mode ? 'btn-home' : 'btn-map',
+      }),
+    );
   }
 
   // ---------- input ----------
@@ -709,7 +987,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private get locked(): boolean {
-    return this.busy || this.ended || this.paused;
+    return this.busy || this.ended || this.paused || this.timeUp;
   }
 
   private onDown(p: Phaser.Input.Pointer): void {
@@ -814,7 +1092,8 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.finishTutorial();
-    this.movesLeft--;
+    if (this.mode) this.movesMade++;
+    else this.movesLeft--;
     this.updateHud();
     await this.playSteps(result.steps);
     await this.afterMove();
@@ -860,6 +1139,14 @@ export class GameScene extends Phaser.Scene {
       useProp('shuffle');
       this.refreshProps();
       void this.animateShuffle(true);
+    } else if (this.mode === 'endless') {
+      toast(this, '无尽模式没有步数限制，不需要 +5 步', this.bottom - 230, '#ffc93c');
+    } else if (this.mode === 'timed') {
+      useProp('plus5');
+      this.refreshProps();
+      play('prop');
+      haptic('special');
+      this.addTime(10, '+10秒');
     } else {
       useProp('plus5');
       this.refreshProps();
@@ -960,6 +1247,13 @@ export class GameScene extends Phaser.Scene {
     if (step.combo >= 3) this.cameras.main.shake(160, Math.min(0.012, 0.003 * step.combo));
     if (step.combo >= 4) this.cameras.main.flash(120, 255, 255, 255, false);
     this.score += step.score;
+    if (this.mode === 'timed' && !this.timeUp) {
+      const bonus = timeBonus(step);
+      if (bonus > 0) {
+        this.bonusTotal += bonus;
+        this.addTime(bonus);
+      }
+    }
     this.updateHud();
     await Promise.all(clearPromises);
 
@@ -1144,6 +1438,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private async afterMove(): Promise<void> {
+    if (this.mode) return this.afterModeMove();
     const goal = this.level.goal;
     if (goal.type !== 'score' && this.goalMet()) return this.win();
     if (goal.type === 'score' && this.goalMet() && !this.scoreGoalAnnounced && this.movesLeft > 0) {

@@ -20,6 +20,7 @@ npm run build:e2e && npm run preview:e2e   # 生产包 + 测试钩子（window._
 node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/smoke [--video]          # 完整打通第 1 关
 node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/layout --layout=390x844,375x667,412x915   # 多机型铺满检查
 node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/obs --obstacles      # 障碍关：提示、锁链、锤子砸木箱、地图滚动
+node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/modes --modes [--video]   # 无尽 + 限时：阶段、刷障碍、计时、暂停、结算与最高分
 ```
 
 正式 `npm run build` 的包不含测试钩子。
@@ -55,6 +56,21 @@ node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/obs --obstacles      # 障碍
 - 每种障碍第一次出现时弹出一次说明；关卡地图可上下拖动，首次出现障碍的关卡旁有“新”标记
 - 布局写在关卡的 `layout` 字段（8 行字符串）：`.` 空、`i`/`I` 冰 1/2 层、`c` 锁链、`k` 锁链 + 冰、`x`/`X` 木箱 1/2 层
 
+### v3 无尽与限时模式
+
+首页可选 **闯关 / 无尽 / 限时** 三种模式，按钮下显示该模式的本地最高分（存档字段 `modeBest`、`endlessBestStage`）。规则在 `src/core/modes.ts`，游戏和模拟器共用。
+
+- **无尽**：没有步数限制。分数越过门槛就进入下一阶段（第 s 阶段需要再拿 2500 + 900·s 分）。每隔几步在随机格子上刷木箱（第 2 阶段起也刷锁链，第 4 阶段起刷加固木箱），阶段越高刷得越勤、越多，第 3 阶段起变成 6 种币。木箱 + 锁链达到 20 个时结束。HUD 显示阶段、离纪录还差多少、障碍数和“N 步后加 M 个”。
+- **限时**：90 秒，6 种币。连击 3 次及以上每多一连 +1 秒，生成特效块每个 +0.5 秒，大特效爆发 +1 秒，剩余时间最多 120 秒。最后 10 秒提醒；暂停或切后台时停止计时；时间到了等当前连锁结束再结算。+5 步道具在限时模式里改为 +10 秒，无尽模式里不可用。
+
+模拟器（`node scripts/simulate.ts`）同时跑两种模式，下表是 150 局的中位数（限时模式按每步思考 1.6–2.4 秒、每段动画 0.35 秒估算）：
+
+| 机器人 | 无尽分数 | 无尽步数 | 无尽阶段 | 限时分数 | 限时实际时长 |
+|---|---|---|---|---|---|
+| random | 36850 | 113 | 7 | 9970 | 100 秒 |
+| casual | 43520 | 95 | 8 | 16920 | 112 秒 |
+| greedy | 54790 | 89 | 9 | 23640 | 125 秒 |
+
 ### 模拟器机器人
 
 - `random`：随机选一步可走的交换（新手下限）
@@ -76,6 +92,7 @@ node scripts/smoke.mjs http://127.0.0.1:4174/ /tmp/obs --obstacles      # 障碍
 - `src/viewport.ts` — 动态画面高度与安全区
 - `src/scenes/` — Boot / Menu / Map / Game 场景
 - `src/data/levels.json` — 关卡配置
+- `src/core/modes.ts` — 无尽 / 限时模式规则（阶段、刷障碍、加时）
 - `public/assets/` — AI 生成的币种与道具图标（`scripts/process-icons.mjs` 把黑底转透明并输出 WebP）
 - `scripts/sim-lib.ts` / `simulate.ts` / `tune.ts` — 关卡模拟与调参
 - `scripts/smoke.mjs` — Playwright 手机视口冒烟测试 / 演示录屏

@@ -99,3 +99,88 @@ export function playLevel(level: Level, seed: number, bot: string): { won: boole
   return { won, score, stars: Math.max(1, level.stars.filter((s) => score >= s).length) };
 }
 
+
+// ---------- modes ----------
+import { ENDLESS_BLOCK_LIMIT, ENDLESS_START_COLORS, TIMED_MAX_SECONDS, TIMED_SECONDS, blockedCells, spawnObstacles, spawnPlan, stageFor, timeBonus } from '../src/core/modes.ts';
+
+type Steps = ReturnType<Board['trySwap']>['steps'];
+
+function pickMove(b: Board, bot: string, rng: () => number, lookRng: () => number, value: (s: Steps) => number): [Pos, Pos] | null {
+  let options = b.findMoves();
+  if (!options.length) {
+    b.shuffle();
+    options = b.findMoves();
+    if (!options.length) return null;
+  }
+  if (bot === 'greedy' || (bot === 'casual' && rng() < 0.5)) {
+    let best = -1;
+    let pick = options[0];
+    for (const opt of options) {
+      const v = value(b.clone(lookRng).trySwap(opt[0], opt[1]).steps) + rng() * 5;
+      if (v > best) {
+        best = v;
+        pick = opt;
+      }
+    }
+    return pick;
+  }
+  return options[Math.floor(rng() * options.length)];
+}
+
+const scoreValue = (steps: Steps) => steps.reduce((v, s) => v + s.score + s.hits.length * 80, 0);
+
+/** Endless: plays until obstacles cover the board (or 600 moves). */
+export function playEndless(seed: number, bot: string): { score: number; moves: number; stage: number } {
+  const rng = mulberry32(seed);
+  const lookRng = mulberry32(seed ^ 0x9e3779b9);
+  const b = new Board(8, 8, ENDLESS_START_COLORS, rng);
+  let score = 0;
+  let moves = 0;
+  let sinceSpawn = 0;
+  while (moves < 600) {
+    const pick = pickMove(b, bot, rng, lookRng, scoreValue);
+    if (!pick) break;
+    const res = b.trySwap(pick[0], pick[1]);
+    check(res.valid, 'endless: invalid move');
+    moves++;
+    for (const s of res.steps) score += s.score;
+    const plan = spawnPlan(stageFor(score));
+    b.numColors = plan.colors;
+    if (++sinceSpawn >= plan.every) {
+      sinceSpawn = 0;
+      spawnObstacles(b, plan, rng);
+    }
+    assertStable(b);
+    if (blockedCells(b) >= ENDLESS_BLOCK_LIMIT) break;
+  }
+  return { score, moves, stage: stageFor(score) };
+}
+
+/** Timed: a move takes ~2 s to think plus 0.35 s per cascade step. */
+export function playTimed(seed: number, bot: string): { score: number; seconds: number; bonus: number } {
+  const rng = mulberry32(seed);
+  const lookRng = mulberry32(seed ^ 0x9e3779b9);
+  const b = new Board(8, 8, 6, rng);
+  let score = 0;
+  let left = TIMED_SECONDS;
+  let elapsed = 0;
+  let bonus = 0;
+  while (left > 0 && elapsed < 1200) {
+    const think = 1.6 + rng() * 0.8;
+    left -= think;
+    elapsed += think;
+    if (left <= 0) break;
+    const pick = pickMove(b, bot, rng, lookRng, scoreValue);
+    if (!pick) break;
+    const res = b.trySwap(pick[0], pick[1]);
+    for (const s of res.steps) {
+      score += s.score;
+      const t = timeBonus(s);
+      bonus += t;
+      left = Math.min(TIMED_MAX_SECONDS, left + t) - 0.35;
+      elapsed += 0.35;
+    }
+    assertStable(b);
+  }
+  return { score, seconds: Math.round(elapsed), bonus };
+}

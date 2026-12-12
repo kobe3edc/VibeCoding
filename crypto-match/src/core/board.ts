@@ -106,7 +106,8 @@ const unkey = (k: number): Pos => ({ r: Math.floor(k / 64), c: k % 64 });
 export class Board {
   readonly rows: number;
   readonly cols: number;
-  readonly numColors: number;
+  /** Colours used for refills; endless mode raises it mid-game. */
+  numColors: number;
   grid: (Tile | null)[][];
   ice: number[][];
   chain: boolean[][];
@@ -146,6 +147,23 @@ export class Board {
   /** Cells whose tile can move (swap / fall). */
   isOpen(r: number, c: number): boolean {
     return this.crate[r][c] <= 0 && !this.chain[r][c];
+  }
+
+  /** Places an obstacle on a cell; a crate removes and returns the tile that was there. */
+  addObstacle(p: Pos, kind: ObstacleKind, layers = 1): Tile | null {
+    if (kind === 'ice') {
+      this.ice[p.r][p.c] = Math.max(this.ice[p.r][p.c], layers);
+      return null;
+    }
+    if (kind === 'chain') {
+      this.chain[p.r][p.c] = true;
+      return null;
+    }
+    const t = this.grid[p.r][p.c];
+    this.grid[p.r][p.c] = null;
+    this.chain[p.r][p.c] = false;
+    this.crate[p.r][p.c] = layers;
+    return t;
   }
 
   /** Cells left of a kind (ice counts cells, not layers). */

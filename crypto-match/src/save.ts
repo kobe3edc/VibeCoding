@@ -1,4 +1,5 @@
 import type { PropId } from './data/levels';
+import type { Mode } from './core/modes';
 
 const STORAGE_KEY = 'crypto-match-save-v1';
 
@@ -18,6 +19,8 @@ export interface SaveData {
   tutorialDone: boolean;
   /** One-time tips already shown (obstacle kinds, modes). */
   seenTips: string[];
+  modeBest: Record<Mode, number>;
+  endlessBestStage: number;
 }
 
 const defaults = (): SaveData => ({
@@ -30,6 +33,8 @@ const defaults = (): SaveData => ({
   vibrate: true,
   tutorialDone: false,
   seenTips: [],
+  modeBest: { endless: 0, timed: 0 },
+  endlessBestStage: 0,
 });
 
 let cache: SaveData | null = null;
@@ -40,7 +45,13 @@ export function load(): SaveData {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<SaveData>) : {};
     const d = defaults();
-    cache = { ...d, ...parsed, props: { ...d.props, ...(parsed.props ?? {}) }, levels: parsed.levels ?? {} };
+    cache = {
+      ...d,
+      ...parsed,
+      props: { ...d.props, ...(parsed.props ?? {}) },
+      modeBest: { ...d.modeBest, ...(parsed.modeBest ?? {}) },
+      levels: parsed.levels ?? {},
+    };
   } catch {
     cache = defaults();
   }
@@ -93,4 +104,14 @@ export function resetProgress(): void {
   const keep = load();
   cache = { ...defaults(), sfx: keep.sfx, music: keep.music, vibrate: keep.vibrate };
   persist();
+}
+
+/** Saves an endless / timed result; returns the previous best. */
+export function recordModeScore(mode: Mode, score: number, stage = 0): { newBest: boolean; prevBest: number } {
+  const save = load();
+  const prevBest = save.modeBest[mode];
+  if (score > prevBest) save.modeBest[mode] = score;
+  if (mode === 'endless') save.endlessBestStage = Math.max(save.endlessBestStage, stage);
+  persist();
+  return { newBest: score > prevBest, prevBest };
 }
