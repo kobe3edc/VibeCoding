@@ -1,13 +1,17 @@
 {
   "name": "crypto-match",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Crypto Match 加密消消乐 - mobile H5 match-3 (Phaser 3)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
+    "build:e2e": "vite build --mode e2e --outDir dist-e2e",
+    "preview:e2e": "vite preview --outDir dist-e2e --port 4174 --strictPort",
     "typecheck": "tsc -p .",
-    "simulate": "node scripts/simulate.ts 200",
+    "simulate": "node scripts/simulate.ts --runs=200",
+    "tune": "node scripts/tune.ts",
+    "smoke": "node scripts/smoke.mjs",
     "icons": "node scripts/process-icons.mjs"
   },
   "dependencies": {

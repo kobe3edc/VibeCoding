@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
 import { play } from './audio';
+import { haptic } from './haptics';
+import { H, W } from './viewport';
 
-export const W = 720;
-export const H = 1280;
+export { W, H, SAFE, MIN_H } from './viewport';
 export const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","WenQuanYi Micro Hei",sans-serif';
 
 export const NEON = {
@@ -37,8 +38,8 @@ export function drawBackground(scene: Phaser.Scene): void {
   for (let y = 0; y <= H; y += 48) g.lineBetween(0, y, W, y);
   const glows: [number, number, number, number][] = [
     [120, 200, 220, NEON.purple],
-    [620, 520, 260, NEON.cyan],
-    [160, 1100, 240, NEON.pink],
+    [620, H * 0.42, 260, NEON.cyan],
+    [160, H - 180, 240, NEON.pink],
   ];
   for (const [x, y, r, color] of glows) {
     for (let i = 6; i > 0; i--) {
@@ -71,7 +72,7 @@ export function button(
   h: number,
   label: string,
   onClick: () => void,
-  opts: { color?: number; fontSize?: number; textColor?: string } = {},
+  opts: { color?: number; fontSize?: number; textColor?: string; name?: string } = {},
 ): Button {
   const color = opts.color ?? NEON.pink;
   const c = scene.add.container(x, y) as Button;
@@ -92,6 +93,7 @@ export function button(
   c.add([g, t]);
   c.setSize(w, h);
   c.setInteractive({ useHandCursor: true });
+  if (opts.name) c.setName(opts.name);
   let enabled = true;
   c.on('pointerdown', () => {
     if (!enabled) return;
@@ -100,6 +102,7 @@ export function button(
   c.on('pointerup', () => {
     if (!enabled) return;
     play('click');
+    haptic('tap');
     onClick();
   });
   c.setEnabled = (on: boolean) => {

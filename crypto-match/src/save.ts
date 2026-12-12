@@ -14,6 +14,8 @@ export interface SaveData {
   props: Record<PropId, number>;
   sfx: boolean;
   music: boolean;
+  vibrate: boolean;
+  tutorialDone: boolean;
 }
 
 const defaults = (): SaveData => ({
@@ -23,6 +25,8 @@ const defaults = (): SaveData => ({
   props: { hammer: 2, shuffle: 2, plus5: 1 },
   sfx: true,
   music: true,
+  vibrate: true,
+  tutorialDone: false,
 });
 
 let cache: SaveData | null = null;
@@ -84,6 +88,6 @@ export function useProp(id: PropId): boolean {
 
 export function resetProgress(): void {
   const keep = load();
-  cache = { ...defaults(), sfx: keep.sfx, music: keep.music };
+  cache = { ...defaults(), sfx: keep.sfx, music: keep.music, vibrate: keep.vibrate };
   persist();
 }

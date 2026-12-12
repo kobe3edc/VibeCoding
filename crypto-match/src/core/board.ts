@@ -97,6 +97,15 @@ export class Board {
     this.fillInitial();
   }
 
+  /** Deep copy for look-ahead (hints, simulation). Refills use `rng`, so they won't match the real board. */
+  clone(rng: Rng = this.rng): Board {
+    const b = Object.create(Board.prototype) as Board;
+    Object.assign(b, this);
+    b.grid = this.grid.map((row) => row.map((t) => (t ? { ...t } : null)));
+    b.rng = rng;
+    return b;
+  }
+
   get(r: number, c: number): Tile | null {
     if (r < 0 || c < 0 || r >= this.rows || c >= this.cols) return null;
     return this.grid[r][c];

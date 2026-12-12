@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { COINS, LEVELS, goalText, type LevelConfig } from '../data/levels';
 import { load, totalStars } from '../save';
 import { unlockAudio } from '../audio';
-import { NEON, W, button, drawBackground, modal, modalBox, panel, starRow, text } from '../ui';
+import { takePending } from '../viewport';
+import { H, NEON, SAFE, W, button, drawBackground, modal, modalBox, panel, starRow, text } from '../ui';
 
 export class MapScene extends Phaser.Scene {
   constructor() {
@@ -10,16 +11,18 @@ export class MapScene extends Phaser.Scene {
   }
 
   create(): void {
+    if (takePending()) this.scale.setGameSize(W, H);
     drawBackground(this);
     this.input.once('pointerdown', unlockAudio);
     const save = load();
 
-    button(this, 90, 60, 140, 64, '‹ 首页', () => this.scene.start('Menu'), { color: NEON.purple, fontSize: 28 });
-    text(this, W / 2, 60, '关卡地图', 44);
-    const starsText = text(this, W - 100, 60, `★ ${totalStars()}/${LEVELS.length * 3}`, 30, '#ffc93c');
+    const top = SAFE.top;
+    button(this, 90, top + 60, 140, 64, '‹ 首页', () => this.scene.start('Menu'), { color: NEON.purple, fontSize: 28 });
+    text(this, W / 2, top + 60, '关卡地图', 44);
+    const starsText = text(this, W - 100, top + 60, `★ ${totalStars()}/${LEVELS.length * 3}`, 30, '#ffc93c');
     starsText.setShadow(0, 0, '#ff9a1f', 10, true, true);
 
-    panel(this, W / 2, 140, 640, 64, { radius: 32 });
+    panel(this, W / 2, top + 140, 640, 64, { radius: 32 });
     const props = [
       ['hammer', save.props.hammer],
       ['shuffle', save.props.shuffle],
@@ -27,13 +30,16 @@ export class MapScene extends Phaser.Scene {
     ] as const;
     props.forEach(([id, n], i) => {
       const x = W / 2 - 200 + i * 200;
-      this.add.image(x - 30, 140, `prop-${id}`).setDisplaySize(52, 52);
-      text(this, x + 22, 140, `×${n}`, 30);
+      this.add.image(x - 30, top + 140, `prop-${id}`).setDisplaySize(52, 52);
+      text(this, x + 22, top + 140, `×${n}`, 30);
     });
 
+    const yBottom = H - SAFE.bottom - 110;
+    const yTop = top + 280;
+    const stepY = (yBottom - yTop) / (LEVELS.length - 1);
     const positions = LEVELS.map((_, i) => ({
       x: W / 2 + Math.round(Math.sin((i * Math.PI) / 2)) * 190,
-      y: 1160 - i * 100,
+      y: yBottom - i * stepY,
     }));
 
     const path = this.add.graphics();
@@ -113,8 +119,8 @@ export class MapScene extends Phaser.Scene {
     }
     box.add(text(this, 0, 110, `步数：${level.moves}    最高分：${rec?.best ?? 0}`, 30, '#ffffff', false));
     box.add(
-      button(this, 0, 200, 360, 96, '开始', () => this.scene.start('Game', { levelId: level.id }), { color: NEON.pink, fontSize: 44 }),
+      button(this, 0, 200, 360, 96, '开始', () => this.scene.start('Game', { levelId: level.id }), { color: NEON.pink, fontSize: 44, name: 'btn-level-go' }),
     );
-    box.add(button(this, 0, 286, 200, 60, '关闭', () => m.destroy(), { color: NEON.purple, fontSize: 26 }));
+    box.add(button(this, 0, 286, 200, 60, '关闭', () => m.destroy(), { color: NEON.purple, fontSize: 26, name: 'btn-close' }));
   }
 }

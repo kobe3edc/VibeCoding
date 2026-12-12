@@ -1,111 +1,189 @@
-// Mobile-viewport smoke test / demo recorder.
-// Usage: node scripts/smoke.mjs <url> <outDir> [--video]
+// Mobile-viewport smoke test / demo recorder. Needs a dev server or an e2e build (`npm run build:e2e`),
+// which expose the window.__phaser / window.__game test hooks.
+// Usage:
+//   node scripts/smoke.mjs <url> <outDir> [--video] [--size=390x844]   full playthrough of level 1
+//   node scripts/smoke.mjs <url> <outDir> --layout=390x844,375x667,...  screenshots + fill check per size
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
-const url = process.argv[2] ?? 'http://127.0.0.1:5173/';
-const out = process.argv[3] ?? '/tmp/smoke';
-const video = process.argv.includes('--video');
+const args = process.argv.slice(2);
+const flag = (k) => args.find((a) => a.startsWith(`--${k}=`))?.split('=')[1];
+const url = args[0] ?? 'http://127.0.0.1:5173/';
+const out = args[1] ?? '/tmp/smoke';
+const video = args.includes('--video');
 mkdirSync(out, { recursive: true });
 
-const VW = 390;
-const VH = 844;
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
-const context = await browser.newContext({
-  viewport: { width: VW, height: VH },
-  deviceScaleFactor: 2,
-  isMobile: true,
-  hasTouch: true,
-  ...(video ? { recordVideo: { dir: `${out}/video`, size: { width: VW, height: VH } } } : {}),
-});
-const page = await context.newPage();
-const errors = [];
-page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-
-// Visible touch indicator so the recording shows where the finger goes.
-await page.addInitScript(() => {
-  window.addEventListener('DOMContentLoaded', () => {
-    const dot = document.createElement('div');
-    dot.id = '__finger';
-    Object.assign(dot.style, {
-      position: 'fixed', width: '34px', height: '34px', borderRadius: '50%', marginLeft: '-17px', marginTop: '-17px',
-      background: 'rgba(255,255,255,0.45)', border: '3px solid rgba(255,255,255,0.9)', pointerEvents: 'none',
-      zIndex: 99999, left: '-100px', top: '-100px', transition: 'opacity 0.2s', boxShadow: '0 0 12px #2de2e6',
-    });
-    document.body.appendChild(dot);
-    const move = (e, down) => {
-      const t = e.touches[0] ?? e.changedTouches[0];
-      if (!t) return;
-      dot.style.left = `${t.clientX}px`;
-      dot.style.top = `${t.clientY}px`;
-      dot.style.opacity = down ? '1' : '0.35';
-    };
-    document.addEventListener('touchstart', (e) => move(e, true), { capture: true, passive: true });
-    document.addEventListener('touchmove', (e) => move(e, true), { capture: true, passive: true });
-    document.addEventListener('touchend', (e) => move(e, false), { capture: true, passive: true });
-  });
-});
-
-const cdp = await context.newCDPSession(page);
 const t0 = Date.now();
 const mark = (l) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', l);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const finger = async () => {};
+const failures = [];
 
-let box = null;
-async function toPage(gx, gy) {
-  box ??= await page.locator('canvas').boundingBox();
-  return { x: box.x + (gx * box.width) / 720, y: box.y + (gy * box.height) / 1280 };
-}
-
-async function touch(type, x, y) {
-  await cdp.send('Input.dispatchTouchEvent', {
-    type,
-    touchPoints: type === 'touchEnd' ? [] : [{ x, y, radiusX: 8, radiusY: 8, force: 1, id: 1 }],
+async function openPage(vw, vh, recordVideo) {
+  const context = await browser.newContext({
+    viewport: { width: vw, height: vh },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    ...(recordVideo ? { recordVideo: { dir: `${out}/video`, size: { width: vw, height: vh } } } : {}),
   });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // Visible touch indicator so the recording shows where the finger goes.
+  await page.addInitScript(() => {
+    window.addEventListener('DOMContentLoaded', () => {
+      const dot = document.createElement('div');
+      Object.assign(dot.style, {
+        position: 'fixed', width: '34px', height: '34px', borderRadius: '50%', marginLeft: '-17px', marginTop: '-17px',
+        background: 'rgba(255,255,255,0.45)', border: '3px solid rgba(255,255,255,0.9)', pointerEvents: 'none',
+        zIndex: 99999, left: '-100px', top: '-100px', transition: 'opacity 0.2s', boxShadow: '0 0 12px #2de2e6',
+      });
+      document.body.appendChild(dot);
+      const move = (e, down) => {
+        const t = e.touches[0] ?? e.changedTouches[0];
+        if (!t) return;
+        dot.style.left = `${t.clientX}px`;
+        dot.style.top = `${t.clientY}px`;
+        dot.style.opacity = down ? '1' : '0.35';
+      };
+      document.addEventListener('touchstart', (e) => move(e, true), { capture: true, passive: true });
+      document.addEventListener('touchmove', (e) => move(e, true), { capture: true, passive: true });
+      document.addEventListener('touchend', (e) => move(e, false), { capture: true, passive: true });
+    });
+  });
+  const cdp = await context.newCDPSession(page);
+  return { context, page, cdp, errors };
 }
 
-async function tap(gx, gy, pause = 500) {
-  const p = await toPage(gx, gy);
-  await sleep(150);
-  await finger(p.x, p.y, true);
-  await touch('touchStart', p.x, p.y);
-  await sleep(80);
-  await touch('touchEnd', p.x, p.y);
-  await finger(p.x, p.y, false);
-  await sleep(pause);
-}
-
-async function swipe(g1, g2, pause = 900) {
-  const a = await toPage(g1.x, g1.y);
-  const b = await toPage(g2.x, g2.y);
-  await sleep(150);
-  await finger(a.x, a.y, true);
-  await touch('touchStart', a.x, a.y);
-  for (let i = 1; i <= 4; i++) {
-    const x = a.x + ((b.x - a.x) * i) / 4;
-    const y = a.y + ((b.y - a.y) * i) / 4;
-    await touch('touchMove', x, y);
-    await finger(x, y, true);
-    await sleep(25);
+function helpers({ page, cdp }) {
+  async function toPage(gx, gy) {
+    const box = await page.locator('canvas').boundingBox();
+    const size = await page.evaluate(() => ({ w: window.__phaser.scale.width, h: window.__phaser.scale.height }));
+    return { x: box.x + (gx * box.width) / size.w, y: box.y + (gy * box.height) / size.h };
   }
-  await touch('touchEnd', b.x, b.y);
-  await finger(b.x, b.y, false);
-  await sleep(pause);
+  async function touch(type, x, y) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x, y, radiusX: 8, radiusY: 8, force: 1, id: 1 }],
+    });
+  }
+  async function tapAt(gx, gy, pause = 500) {
+    const p = await toPage(gx, gy);
+    await sleep(150);
+    await touch('touchStart', p.x, p.y);
+    await sleep(80);
+    await touch('touchEnd', p.x, p.y);
+    await sleep(pause);
+  }
+  /** Game-space position of the top-most visible game object with this name (searches into containers). */
+  async function findNamed(name) {
+    return page.evaluate((name) => {
+      const g = window.__phaser;
+      if (!g) return null;
+      for (const s of g.scene.getScenes(true).reverse()) {
+        const stack = [...s.children.list];
+        while (stack.length) {
+          const o = stack.pop();
+          if (o.name === name && o.visible !== false && o.active) {
+            const m = o.getWorldTransformMatrix();
+            return { x: m.tx, y: m.ty };
+          }
+          if (o.list) stack.push(...o.list);
+        }
+      }
+      return null;
+    }, name);
+  }
+  async function tap(name, pause = 700) {
+    for (let i = 0; i < 50; i++) {
+      const p = await findNamed(name);
+      if (p) {
+        await sleep(350); // let open/pop-in tweens settle
+        const q = (await findNamed(name)) ?? p;
+        return tapAt(q.x, q.y, pause);
+      }
+      await sleep(100);
+    }
+    failures.push(`button not found: ${name}`);
+  }
+  async function swipe(g1, g2, pause = 900) {
+    const a = await toPage(g1.x, g1.y);
+    const b = await toPage(g2.x, g2.y);
+    await sleep(150);
+    await touch('touchStart', a.x, a.y);
+    for (let i = 1; i <= 4; i++) {
+      await touch('touchMove', a.x + ((b.x - a.x) * i) / 4, a.y + ((b.y - a.y) * i) / 4);
+      await sleep(25);
+    }
+    await touch('touchEnd', b.x, b.y);
+    await sleep(pause);
+  }
+  const cell = (r, c) => page.evaluate(([r, c]) => window.__game.cellCenter(r, c), [r, c]);
+  // Headless software rendering runs ~25 fps and Phaser's delta smoothing then clamps frames to 16.7 ms (slow motion).
+  const unsmooth = () =>
+    page.evaluate(() => setInterval(() => window.__phaser && (window.__phaser.loop.smoothStep = false), 200));
+  async function boot() {
+    await page.waitForFunction(() => window.__phaser && !document.getElementById('boot'), null, { timeout: 20000 });
+    await unsmooth();
+    await sleep(900);
+  }
+  async function fill() {
+    return page.evaluate(() => {
+      const r = document.querySelector('canvas').getBoundingClientRect();
+      return { canvas: [Math.round(r.width), Math.round(r.height)], view: [innerWidth, innerHeight], game: [window.__phaser.scale.width, window.__phaser.scale.height] };
+    });
+  }
+  return { toPage, tapAt, tap, swipe, cell, boot, fill, findNamed };
 }
 
-const CELL = 84;
-const BX = (720 - 8 * CELL) / 2;
-const BY = 300;
-const cellXY = (p) => ({ x: BX + p.c * CELL + CELL / 2, y: BY + p.r * CELL + CELL / 2 });
+function checkFill(f, label) {
+  const ok = Math.abs(f.canvas[0] - f.view[0]) <= 2 && Math.abs(f.canvas[1] - f.view[1]) <= 2;
+  console.log(`fill ${label}: canvas ${f.canvas.join('x')} / viewport ${f.view.join('x')} / game ${f.game.join('x')} ${ok ? 'OK' : 'BARS'}`);
+  if (!ok) failures.push(`letterbox at ${label}`);
+}
+
+// ---------- layout mode ----------
+const layout = flag('layout');
+if (layout) {
+  for (const size of layout.split(',')) {
+    const [vw, vh] = size.split('x').map(Number);
+    const ctx = await openPage(vw, vh, false);
+    const h = helpers(ctx);
+    await ctx.page.goto(url);
+    await ctx.page.evaluate(() => localStorage.setItem('crypto-match-save-v1', JSON.stringify({ tutorialDone: true })));
+    await ctx.page.reload();
+    await h.boot();
+    checkFill(await h.fill(), size);
+    await ctx.page.screenshot({ path: `${out}/${size}-menu.png` });
+    await h.tap('btn-start');
+    await ctx.page.screenshot({ path: `${out}/${size}-map.png` });
+    await h.tap('level-1');
+    await h.tap('btn-level-go', 3200);
+    await ctx.page.screenshot({ path: `${out}/${size}-game.png` });
+    if (ctx.errors.length) failures.push(...ctx.errors.map((e) => `${size}: ${e}`));
+    await ctx.context.close();
+  }
+  console.log('failures:', failures.length ? failures : 'none');
+  await browser.close();
+  process.exit(failures.length ? 1 : 0);
+}
+
+// ---------- full playthrough ----------
+const [VW, VH] = (flag('size') ?? '390x844').split('x').map(Number);
+const ctx = await openPage(VW, VH, video);
+const { page, errors } = ctx;
+const { tap, tapAt, swipe, cell, boot, fill } = helpers(ctx);
 
 const viewProblems = [];
 async function waitIdle() {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 150; i++) {
     const state = await page.evaluate(() => {
       const g = window.__game;
-      if (!g || g.isBusy) return null;
+      if (!g) return null;
+      if (g.ended) return [];
+      if (g.isBusy) return null;
       return g.debugCheckViews();
     });
     if (state) {
@@ -114,13 +192,13 @@ async function waitIdle() {
     }
     await sleep(100);
   }
+  failures.push('timed out waiting for idle board');
 }
-
 async function playMove() {
   await waitIdle();
   const mv = await page.evaluate(() => window.__game?.debugFindMove());
   if (!mv) return false;
-  await swipe(cellXY(mv[0]), cellXY(mv[1]), 300);
+  await swipe(await cell(mv[0].r, mv[0].c), await cell(mv[1].r, mv[1].c), 300);
   await waitIdle();
   await sleep(300);
   return true;
@@ -128,39 +206,71 @@ async function playMove() {
 
 await page.goto(url);
 await page.evaluate(() => localStorage.clear());
+const tLoad = Date.now();
 await page.reload();
-// Headless software rendering runs ~25 fps and Phaser's delta smoothing then clamps frames to 16.7 ms (slow motion).
-const focusLoop = () => page.evaluate(() => setInterval(() => window.__phaser && (window.__phaser.loop.smoothStep = false), 200));
-await focusLoop();
-await sleep(1800);
+await boot();
+console.log(`boot to menu: ${Date.now() - tLoad} ms`);
+checkFill(await fill(), `${VW}x${VH}`);
 await page.screenshot({ path: `${out}/01-menu.png` });
 
-await tap(360, 790, 900); // 开始游戏
+await tap('btn-start', 900);
 await page.screenshot({ path: `${out}/02-map.png` });
-await tap(360, 1170, 900); // level 1 node
+await tap('level-1', 900);
 await page.screenshot({ path: `${out}/03-level-info.png` });
-await tap(360, 640 + 200, 1400); // 开始
-await page.screenshot({ path: `${out}/04-game.png` });
+await tap('btn-level-go', 1100);
+await page.screenshot({ path: `${out}/04-intro.png` });
+await waitIdle();
+await sleep(600);
+await page.screenshot({ path: `${out}/05-tutorial.png` });
+const tutorialShown = await page.evaluate(() => window.__game.tutorial.length > 0);
+console.log('tutorial shown:', tutorialShown);
+if (!tutorialShown) failures.push('level-1 tutorial missing');
 
 mark('game');
 for (let i = 0; i < 3; i++) await playMove();
 mark('moves');
-await page.screenshot({ path: `${out}/05-after-moves.png` });
+const tutorialDone = await page.evaluate(() => JSON.parse(localStorage.getItem('crypto-match-save-v1')).tutorialDone);
+if (!tutorialDone) failures.push('tutorial not marked done');
+await page.screenshot({ path: `${out}/06-after-moves.png` });
 
-// Invalid swipe demo: pick two cells unlikely to match.
+// FPS while idle (headless software rendering is far slower than a phone GPU; this is just a sanity number).
+const fps = await page.evaluate(
+  () => new Promise((res) => {
+    let n = 0;
+    const start = performance.now();
+    const tick = () => (++n, performance.now() - start < 2000 ? requestAnimationFrame(tick) : res(Math.round((n * 1000) / (performance.now() - start))));
+    requestAnimationFrame(tick);
+  }),
+);
+console.log('idle rAF fps (headless):', fps);
+
+// Pause menu.
+await tap('btn-pause', 700);
+await page.screenshot({ path: `${out}/07-pause.png` });
+const pausedOk = await page.evaluate(() => window.__game.isBusy);
+if (!pausedOk) failures.push('pause did not lock the board');
+await tap('btn-resume', 600);
+
+// Invalid swipe: pick two neighbours that don't form a match.
 await waitIdle();
-await swipe(cellXY({ r: 0, c: 0 }), cellXY({ r: 0, c: 1 }), 700);
+const bad = await page.evaluate(() => {
+  const g = window.__game;
+  const legal = new Set(g.board.findMoves().map(([a, b]) => `${a.r},${a.c}-${b.r},${b.c}`));
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 7; c++) if (!legal.has(`${r},${c}-${r},${c + 1}`) && !legal.has(`${r},${c + 1}-${r},${c}`)) return [r, c];
+  return null;
+});
+if (bad) await swipe(await cell(bad[0], bad[1]), await cell(bad[0], bad[1] + 1), 900);
 
 mark('props');
-// Props: +5 steps, shuffle, hammer.
 await waitIdle();
-await tap(590, 1080, 900);
-await tap(360, 1080, 1200);
+await tap('prop-plus5', 900);
+await tap('prop-shuffle', 1200);
 await waitIdle();
-await tap(130, 1080, 500);
-await tap(cellXY({ r: 4, c: 4 }).x, cellXY({ r: 4, c: 4 }).y, 1200);
+await tap('prop-hammer', 500);
+const hc = await cell(4, 4);
+await tapAt(hc.x, hc.y, 1200);
 await waitIdle();
-await page.screenshot({ path: `${out}/06-after-props.png` });
+await page.screenshot({ path: `${out}/08-after-props.png` });
 
 // Place specials and swipe them right away to show each combo.
 async function demoSpecial(cells, from, to) {
@@ -171,49 +281,51 @@ async function demoSpecial(cells, from, to) {
     g.renderAll();
   }, cells);
   await sleep(700);
-  await swipe(cellXY(from), cellXY(to), 300);
+  await swipe(await cell(from.r, from.c), await cell(to.r, to.c), 250);
+  await sleep(450);
+  if (cells[0][2] === 'bomb') await page.screenshot({ path: `${out}/09-special-fx.png` });
   await waitIdle();
   await sleep(300);
 }
 mark('specials');
 await demoSpecial([[6, 2, 'bomb', 1], [6, 3, 'bomb', 2]], { r: 6, c: 2 }, { r: 6, c: 3 });
-await page.screenshot({ path: `${out}/07-specials.png` });
 await demoSpecial([[2, 5, 'lineH', 0], [3, 5, 'lineV', 3]], { r: 2, c: 5 }, { r: 3, c: 5 });
 await demoSpecial([[5, 0, 'rainbow', -1]], { r: 5, c: 0 }, { r: 5, c: 1 });
-await page.screenshot({ path: `${out}/08-after-specials.png` });
+await page.screenshot({ path: `${out}/10-after-specials.png` });
 mark('specials done');
 
 // Keep playing until the level ends (demo recording trims the remaining moves so the video stays short).
 if (video) await page.evaluate(() => { const g = window.__game; g.movesLeft = Math.min(g.movesLeft, 3); g.updateHud(); });
 for (let i = 0; i < 40; i++) {
-  const ended = await page.evaluate(() => window.__game?.ended);
-  if (ended) break;
+  if (await page.evaluate(() => window.__game?.ended)) break;
   if (!(await playMove())) break;
 }
 mark('ending');
-await sleep(3500);
-await page.screenshot({ path: `${out}/09-result.png` });
-mark('result');
+await sleep(4200);
+await page.screenshot({ path: `${out}/11-result.png` });
 
 const save = await page.evaluate(() => localStorage.getItem('crypto-match-save-v1'));
 console.log('save:', save);
-
-// Back to map to show progress + reload persistence.
 const won = save && JSON.parse(save).levels['1'];
+if (!won) failures.push('level 1 not won');
+await tap(won ? 'btn-next' : 'btn-restart', 1500);
 if (won) {
-  await tap(460, 640 + 310, 1500); // 地图
-} else {
-  await tap(360, 640 + 260, 1500); // 返回地图
+  await waitIdle();
+  await tap('btn-pause', 700);
+  await tap('btn-map', 1500);
 }
 await page.reload();
-await focusLoop();
-await sleep(1500);
-await tap(360, 790, 1500);
-await page.screenshot({ path: `${out}/10-map-after.png` });
+await boot();
+await tap('btn-start', 1500);
+await page.screenshot({ path: `${out}/12-map-after.png` });
 
 console.log('view problems:', viewProblems.length ? viewProblems : 'none');
 console.log('errors:', errors.length ? errors : 'none');
+if (viewProblems.length) failures.push('view problems');
+if (errors.length) failures.push('console errors');
 const vid = page.video();
-await context.close();
+await ctx.context.close();
 if (vid) console.log('video:', await vid.path());
 await browser.close();
+console.log('failures:', failures.length ? failures : 'none');
+process.exit(failures.length ? 1 : 0);
