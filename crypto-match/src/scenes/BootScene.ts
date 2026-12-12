@@ -108,6 +108,8 @@ export class BootScene extends Phaser.Scene {
     g.fillStyle(0xffffff, 0.95);
     g.fillCircle(40, 40, 20);
     g.generateTexture('touch', 80, 80);
+
+    this.makeObstacleTextures(g);
     g.destroy();
 
     // Rainbow tile: conic gradient orb.
@@ -155,5 +157,77 @@ export class BootScene extends Phaser.Scene {
     ctx.arc(cx, cx, 74, 0, Math.PI * 2);
     ctx.stroke();
     tex.refresh();
+  }
+
+  /** 100×100 cell textures: ice1/ice2 (drawn under the coin), chain (over it), crate1/crate2. */
+  private makeObstacleTextures(g: Phaser.GameObjects.Graphics): void {
+    const ice = (layers: number) => {
+      g.clear();
+      g.fillStyle(layers > 1 ? 0x5cc8ff : 0x9fe6ff, layers > 1 ? 0.85 : 0.6);
+      g.fillRoundedRect(3, 3, 94, 94, 16);
+      g.fillStyle(0xffffff, 0.45);
+      g.fillTriangle(10, 10, 46, 10, 10, 46);
+      g.fillStyle(0xffffff, 0.25);
+      g.fillTriangle(90, 56, 90, 90, 56, 90);
+      g.lineStyle(layers > 1 ? 6 : 4, 0xe8fbff, 0.95);
+      g.strokeRoundedRect(3, 3, 94, 94, 16);
+      if (layers > 1) {
+        g.lineStyle(3, 0xffffff, 0.8);
+        g.strokeRoundedRect(12, 12, 76, 76, 10);
+      }
+      g.generateTexture(`ice${layers}`, 100, 100);
+    };
+    ice(1);
+    ice(2);
+
+    g.clear();
+    const link = (x: number, y: number) => {
+      g.lineStyle(10, 0x2a2440, 1);
+      g.strokeCircle(x, y, 9);
+      g.lineStyle(5, 0xd9dcef, 1);
+      g.strokeCircle(x, y, 9);
+    };
+    for (let i = 0; i < 5; i++) {
+      const t = 14 + i * 18;
+      link(t, t);
+      link(100 - t, t);
+    }
+    g.fillStyle(0x2a2440, 1);
+    g.fillRoundedRect(32, 44, 36, 30, 6);
+    g.fillStyle(0xffc93c, 1);
+    g.fillRoundedRect(35, 47, 30, 24, 5);
+    g.lineStyle(5, 0xffc93c, 1);
+    g.beginPath();
+    g.arc(50, 44, 9, Math.PI, 0);
+    g.strokePath();
+    g.fillStyle(0x6b4a00, 1);
+    g.fillCircle(50, 57, 4);
+    g.generateTexture('chain', 100, 100);
+
+    const crate = (layers: number) => {
+      g.clear();
+      g.fillStyle(0x5c3510, 1);
+      g.fillRoundedRect(4, 4, 92, 92, 10);
+      g.fillStyle(layers > 1 ? 0x9a5b22 : 0xc07a35, 1);
+      g.fillRoundedRect(10, 10, 80, 80, 6);
+      g.lineStyle(4, 0x6e4116, 1);
+      g.lineBetween(10, 37, 90, 37);
+      g.lineBetween(10, 63, 90, 63);
+      g.lineStyle(9, 0x6e4116, 1);
+      g.lineBetween(16, 84, 84, 16);
+      if (layers > 1) {
+        g.fillStyle(0xa8b0c4, 1);
+        g.fillRect(4, 18, 92, 10);
+        g.fillRect(4, 72, 92, 10);
+        g.fillStyle(0x5d6478, 1);
+        for (const x of [14, 50, 86]) {
+          g.fillCircle(x, 23, 3);
+          g.fillCircle(x, 77, 3);
+        }
+      }
+      g.generateTexture(`crate${layers}`, 100, 100);
+    };
+    crate(1);
+    crate(2);
   }
 }

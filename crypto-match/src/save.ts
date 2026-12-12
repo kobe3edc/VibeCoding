@@ -16,6 +16,8 @@ export interface SaveData {
   music: boolean;
   vibrate: boolean;
   tutorialDone: boolean;
+  /** One-time tips already shown (obstacle kinds, modes). */
+  seenTips: string[];
 }
 
 const defaults = (): SaveData => ({
@@ -27,6 +29,7 @@ const defaults = (): SaveData => ({
   music: true,
   vibrate: true,
   tutorialDone: false,
+  seenTips: [],
 });
 
 let cache: SaveData | null = null;

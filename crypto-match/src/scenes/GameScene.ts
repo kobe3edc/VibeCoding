@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import { Board, type Pos, type Special, type Step, type Tile } from '../core/board';
-import { COINS, COIN_COLORS, COIN_NAMES, LEVELS, PROP_NAMES, goalText, type LevelConfig, type PropId } from '../data/levels';
+import { Board, type ObstacleHit, type ObstacleKind, type Pos, type Special, type Step, type Tile } from '../core/board';
+import { COINS, COIN_COLORS, COIN_NAMES, LEVELS, OBSTACLE_NAMES, PROP_NAMES, goalText, obstaclesIn, type LevelConfig, type PropId } from '../data/levels';
 import { load, persist, recordWin, useProp } from '../save';
 import { play, unlockAudio } from '../audio';
 import { haptic } from '../haptics';
@@ -15,6 +15,24 @@ const MOVE_BONUS = 150;
 const MAX_FLYERS_PER_STEP = 12;
 
 type TileView = Phaser.GameObjects.Container;
+
+/** One collect / clear objective shown in the HUD. */
+interface GoalSlot {
+  icon: string;
+  name: string;
+  total: number;
+  color: number;
+  coin?: number;
+  obstacle?: ObstacleKind;
+}
+
+const OBSTACLE_ICON: Record<ObstacleKind, string> = { ice: 'ice2', chain: 'chain', crate: 'crate1' };
+const OBSTACLE_COLOR: Record<ObstacleKind, number> = { ice: 0x9fe6ff, chain: 0xd9dcef, crate: 0xc07a35 };
+const OBSTACLE_TIPS: Record<ObstacleKind, string> = {
+  ice: '冰块下的币被消除时，冰会碎掉一层。\n厚冰要消两次才会碎。',
+  chain: '被锁链锁住的币不能移动。\n让它参与一次消除就能解锁。',
+  crate: '木箱占住格子。在它旁边消除\n或用特效打中就能砸开，加固木箱要两次。',
+};
 
 const SPECIAL_LABEL: Record<Special, string> = {
   none: '',
@@ -69,6 +87,10 @@ export class GameScene extends Phaser.Scene {
   private goalBars: Phaser.GameObjects.Graphics[] = [];
   private goalChecks: Phaser.GameObjects.Text[] = [];
   private goalDone: boolean[] = [];
+  private slots: GoalSlot[] = [];
+  private iceLayer!: Phaser.GameObjects.Container;
+  private obLayer!: Phaser.GameObjects.Container;
+  private obViews = new Map<string, Phaser.GameObjects.Image>();
   private propButtons: Partial<Record<PropId, { badge: Phaser.GameObjects.Text; frame: Phaser.GameObjects.Graphics }>> = {};
 
   constructor() {
@@ -99,6 +121,8 @@ export class GameScene extends Phaser.Scene {
     this.goalBars = [];
     this.goalChecks = [];
     this.goalDone = [];
+    this.slots = [];
+    this.obViews = new Map();
     this.progressStars = [];
     this.propButtons = {};
     this.movesPulse = undefined;
@@ -110,13 +134,15 @@ export class GameScene extends Phaser.Scene {
     this.computeLayout();
     drawBackground(this);
     this.input.once('pointerdown', unlockAudio);
-    this.board = new Board(ROWS, COLS, this.level.colors);
+    this.board = new Board(ROWS, COLS, this.level.colors, Math.random, this.level.layout);
+    this.slots = this.makeSlots();
 
     this.buildTopBar();
     this.buildHud();
     this.buildBoard();
     this.buildProps();
 
+    this.renderObstacles();
     this.renderAll(true);
     void this.intro();
 
@@ -166,18 +192,20 @@ export class GameScene extends Phaser.Scene {
     this.scoreText = text(this, 326, y - 12, '0', 44);
     this.progressBar = this.add.graphics();
     const [, , s3] = this.level.stars;
+    let prevX = -Infinity;
     this.level.stars.forEach((s) => {
-      const x = 216 + (220 * s) / s3;
+      const x = Math.max(216 + (220 * s) / s3, prevX + 26);
+      prevX = x;
       this.progressStars.push(this.add.image(x, y + 46, 'starOff').setDisplaySize(32, 32).setDepth(2));
     });
 
     text(this, 579, y - 60, '目标', 22, '#8f86c9');
     const goal = this.level.goal;
-    if (goal.type === 'collect') {
-      goal.items.forEach((it, i) => {
-        const x = 579 + (i - (goal.items.length - 1) / 2) * 72;
-        this.goalIcons.push(this.add.image(x, y - 8, `coin-${it.coin}`).setDisplaySize(54, 54).setDepth(3));
-        this.goalTexts.push(text(this, x, y + 38, `${it.count}`, 26));
+    if (goal.type !== 'score') {
+      this.slots.forEach((slot, i) => {
+        const x = 579 + (i - (this.slots.length - 1) / 2) * 72;
+        this.goalIcons.push(this.add.image(x, y - 8, slot.icon).setDisplaySize(54, 54).setDepth(3));
+        this.goalTexts.push(text(this, x, y + 38, `${slot.total}`, 26));
         this.goalBars.push(this.add.graphics());
         const check = text(this, x + 18, y + 6, '✓', 34, '#27e07a').setVisible(false).setDepth(4);
         check.setStroke('#0b0620', 6);
@@ -207,11 +235,13 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    this.iceLayer = this.add.container(0, 0);
     this.layer = this.add.container(0, 0);
     const maskShape = this.make.graphics({}, false);
     maskShape.fillStyle(0xffffff);
     maskShape.fillRect(bx - 8, by - 8, COLS * CELL + 16, ROWS * CELL + 16);
     this.layer.setMask(maskShape.createGeometryMask());
+    this.obLayer = this.add.container(0, 0).setDepth(30);
     this.fx = this.add.container(0, 0).setDepth(50);
 
     this.selectRect = this.add.image(0, 0, 'select').setDisplaySize(CELL, CELL).setVisible(false).setDepth(40);
@@ -280,6 +310,154 @@ export class GameScene extends Phaser.Scene {
       v.frame.fillRoundedRect(-95, -75, 190, 150, 24);
       v.frame.lineStyle(active ? 6 : 3, active ? NEON.gold : NEON.panelStroke, 1);
       v.frame.strokeRoundedRect(-95, -75, 190, 150, 24);
+    }
+  }
+
+  // ---------- goals & obstacles ----------
+
+  private makeSlots(): GoalSlot[] {
+    const goal = this.level.goal;
+    if (goal.type === 'score') return [];
+    const slots: GoalSlot[] = [];
+    if (goal.type === 'clear') {
+      for (const k of goal.kinds) {
+        slots.push({ icon: OBSTACLE_ICON[k], name: OBSTACLE_NAMES[k], total: this.board.countObstacles(k), color: OBSTACLE_COLOR[k], obstacle: k });
+      }
+    }
+    for (const it of goal.items ?? []) {
+      slots.push({ icon: `coin-${it.coin}`, name: COIN_NAMES[it.coin], total: it.count, color: COIN_COLORS[it.coin], coin: COINS.indexOf(it.coin) });
+    }
+    return slots;
+  }
+
+  private slotLeft(slot: GoalSlot): number {
+    if (slot.obstacle) return this.board.countObstacles(slot.obstacle);
+    return Math.max(0, slot.total - this.collected[slot.coin!]);
+  }
+
+  private obKey(kind: ObstacleKind, r: number, c: number): string {
+    return `${kind}:${r}:${c}`;
+  }
+
+  private renderObstacles(): void {
+    const b = this.board;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const { x, y } = this.cellXY(r, c);
+        if (b.ice[r][c] > 0) {
+          const img = this.add.image(x, y, `ice${b.ice[r][c]}`).setDisplaySize(CELL - 2, CELL - 2);
+          this.iceLayer.add(img);
+          this.obViews.set(this.obKey('ice', r, c), img);
+        }
+        if (b.chain[r][c]) {
+          const img = this.add.image(x, y, 'chain').setDisplaySize(CELL * 0.98, CELL * 0.98);
+          this.obLayer.add(img);
+          this.obViews.set(this.obKey('chain', r, c), img);
+        }
+        if (b.crate[r][c] > 0) {
+          const img = this.add.image(x, y, `crate${b.crate[r][c]}`).setDisplaySize(CELL - 4, CELL - 4);
+          this.obLayer.add(img);
+          this.obViews.set(this.obKey('crate', r, c), img);
+        }
+      }
+    }
+  }
+
+  private playHits(hits: ObstacleHit[]): void {
+    let flyers = 0;
+    for (const h of hits) {
+      const k = this.obKey(h.kind, h.pos.r, h.pos.c);
+      const img = this.obViews.get(k);
+      if (!img) continue;
+      const { x, y } = this.cellXY(h.pos.r, h.pos.c);
+      const tint = OBSTACLE_COLOR[h.kind];
+      this.shards(x, y, tint, h.left > 0 ? 5 : 10);
+      if (h.left > 0) {
+        img.setTexture(`${h.kind}${h.left}`);
+        img.setDisplaySize(h.kind === 'ice' ? CELL - 2 : CELL - 4, h.kind === 'ice' ? CELL - 2 : CELL - 4);
+        this.tweens.add({ targets: img, angle: { from: -8, to: 0 }, duration: 160, ease: 'Back.easeOut' });
+        play(h.kind === 'crate' ? 'hammer' : 'invalid', 0);
+        continue;
+      }
+      this.obViews.delete(k);
+      play(h.kind === 'chain' ? 'prop' : h.kind === 'crate' ? 'hammer' : 'match', 1);
+      if (flyers < MAX_FLYERS_PER_STEP && this.flyObstacleToGoal(h.kind, x, y)) flyers++;
+      this.tweens.add({
+        targets: img,
+        scale: img.scale * 1.35,
+        alpha: 0,
+        angle: h.kind === 'chain' ? 25 : 0,
+        duration: 260,
+        ease: 'Quad.easeOut',
+        onComplete: () => img.destroy(),
+      });
+    }
+    if (hits.some((h) => h.left === 0)) haptic('special');
+  }
+
+  private shards(x: number, y: number, color: number, n: number): void {
+    for (let i = 0; i < n; i++) {
+      const sh = this.add.rectangle(x, y, Phaser.Math.Between(6, 12), Phaser.Math.Between(6, 12), color, 1).setDepth(62);
+      sh.setAngle(Phaser.Math.Between(0, 90));
+      const a = Math.random() * Math.PI * 2;
+      const d = Phaser.Math.Between(30, 70);
+      this.tweens.add({
+        targets: sh,
+        x: x + Math.cos(a) * d,
+        y: y + Math.sin(a) * d + 30,
+        angle: sh.angle + 180,
+        alpha: 0,
+        duration: Phaser.Math.Between(320, 520),
+        ease: 'Quad.easeOut',
+        onComplete: () => sh.destroy(),
+      });
+    }
+  }
+
+  private flyObstacleToGoal(kind: ObstacleKind, x: number, y: number): boolean {
+    const idx = this.slots.findIndex((s) => s.obstacle === kind);
+    if (idx < 0 || this.goalDone[idx]) return false;
+    const icon = this.goalIcons[idx];
+    const f = this.add.image(x, y, OBSTACLE_ICON[kind]).setDisplaySize(48, 48).setDepth(120);
+    this.tweens.add({
+      targets: f,
+      x: icon.x,
+      y: icon.y,
+      scale: f.scale * 0.7,
+      duration: 460 + Math.random() * 120,
+      ease: 'Cubic.easeIn',
+      onComplete: () => {
+        f.destroy();
+        this.tweens.add({ targets: icon, scale: icon.scale * 1.25, duration: 70, yoyo: true });
+      },
+    });
+    return true;
+  }
+
+  /** One-time explanation the first time each obstacle kind appears. */
+  private async obstacleTips(): Promise<void> {
+    const save = load();
+    for (const kind of obstaclesIn(this.level)) {
+      const id = `obstacle-${kind}`;
+      if (save.seenTips.includes(id)) continue;
+      await new Promise<void>((resolve) => {
+        const m = modal(this, 600, 560, 1100);
+        const box = modalBox(m);
+        box.add(text(this, 0, -210, `新障碍：${OBSTACLE_NAMES[kind]}`, 46, '#ffc93c'));
+        const icon = this.add.image(0, -90, OBSTACLE_ICON[kind]).setDisplaySize(130, 130);
+        if (kind === 'chain') box.add(this.add.image(0, -90, 'coin-eth').setDisplaySize(110, 110));
+        box.add(icon);
+        this.tweens.add({ targets: icon, scale: icon.scale * 1.08, duration: 500, yoyo: true, repeat: -1 });
+        box.add(text(this, 0, 50, OBSTACLE_TIPS[kind], 28, '#ffffff'));
+        box.add(
+          button(this, 0, 190, 300, 86, '知道了', () => {
+            m.destroy();
+            resolve();
+          }, { color: NEON.pink, fontSize: 36, name: 'btn-tip-ok' }),
+        );
+      });
+      save.seenTips.push(id);
+      persist();
     }
   }
 
@@ -378,10 +556,10 @@ export class GameScene extends Phaser.Scene {
     });
 
     const goal = this.level.goal;
-    if (goal.type === 'collect') {
-      goal.items.forEach((it, i) => {
-        const got = this.collected[COINS.indexOf(it.coin)];
-        const left = Math.max(0, it.count - got);
+    if (goal.type !== 'score') {
+      this.slots.forEach((slot, i) => {
+        const left = this.slotLeft(slot);
+        const got = slot.total - left;
         const x = this.goalIcons[i].x;
         this.goalTexts[i].setText(left > 0 ? `${left}` : '完成');
         this.goalTexts[i].setColor(left > 0 ? '#ffffff' : '#27e07a');
@@ -389,8 +567,8 @@ export class GameScene extends Phaser.Scene {
         bar.clear();
         bar.fillStyle(0x0b0620, 1);
         bar.fillRoundedRect(x - 28, hudY + 60, 56, 7, 3);
-        bar.fillStyle(left > 0 ? COIN_COLORS[it.coin] : NEON.green, 1);
-        bar.fillRoundedRect(x - 28, hudY + 60, Math.max(4, 56 * Math.min(1, got / it.count)), 7, 3);
+        bar.fillStyle(left > 0 ? slot.color : NEON.green, 1);
+        bar.fillRoundedRect(x - 28, hudY + 60, Math.max(4, 56 * Math.min(1, got / Math.max(1, slot.total))), 7, 3);
         if (left === 0 && !this.goalDone[i]) {
           this.goalDone[i] = true;
           const check = this.goalChecks[i].setVisible(true).setScale(0);
@@ -399,7 +577,7 @@ export class GameScene extends Phaser.Scene {
           haptic('special');
         }
       });
-    } else {
+    } else if (goal.type === 'score') {
       const left = goal.target - this.score;
       this.goalTexts[1].setText(left > 0 ? `还差 ${left}` : '已达成');
       this.goalTexts[1].setColor(left > 0 ? '#8f86c9' : '#27e07a');
@@ -442,6 +620,7 @@ export class GameScene extends Phaser.Scene {
     await wait(this, 1000);
     await tweenP(this, { targets: banner, x: -400, duration: 300, ease: 'Back.easeIn' });
     banner.destroy();
+    await this.obstacleTips();
     this.busy = false;
     if (this.level.id === 1 && !load().tutorialDone) this.showTutorial();
     else this.resetHint();
@@ -590,6 +769,16 @@ export class GameScene extends Phaser.Scene {
     if (this.locked) return;
     const ta = this.board.get(a.r, a.c);
     const tb = this.board.get(b.r, b.c);
+    if (!this.board.isOpen(a.r, a.c) || !this.board.isOpen(b.r, b.c)) {
+      play('invalid');
+      haptic('invalid');
+      for (const p of [a, b]) {
+        const img = this.obViews.get(this.obKey('chain', p.r, p.c)) ?? this.obViews.get(this.obKey('crate', p.r, p.c));
+        if (img) this.tweens.add({ targets: img, angle: { from: -10, to: 10 }, duration: 50, yoyo: true, repeat: 2, onComplete: () => img.setAngle(0) });
+      }
+      toast(this, '锁住的币不能移动，先在它身上消除一次', this.by - 40, '#ffc93c');
+      return;
+    }
     if (!ta || !tb) return;
     this.busy = true;
     this.stopHint();
@@ -663,7 +852,7 @@ export class GameScene extends Phaser.Scene {
       this.clearSelection();
       this.refreshProps();
       haptic('tap');
-      if (this.hammerMode) toast(this, '点击任意币块将其敲碎', this.bottom - 230, '#ffc93c');
+      if (this.hammerMode) toast(this, '点击币块或障碍将其敲碎', this.bottom - 230, '#ffc93c');
       return;
     }
     this.hammerMode = false;
@@ -695,7 +884,14 @@ export class GameScene extends Phaser.Scene {
     play('shuffle');
     if (byPlayer) haptic('special');
     const center = this.cellXY(3.5, 3.5);
-    const all = [...this.views.values()];
+    const all: TileView[] = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = this.board.get(r, c);
+        const v = t && this.board.isOpen(r, c) ? this.views.get(t.id) : undefined;
+        if (v) all.push(v);
+      }
+    }
     await Promise.all(
       all.map((v, i) =>
         tweenP(this, { targets: v, x: center.x, y: center.y, scale: 0.5, angle: 180, duration: 280, delay: i * 2, ease: 'Cubic.easeIn' }),
@@ -705,7 +901,8 @@ export class GameScene extends Phaser.Scene {
     const moves: Promise<void>[] = [];
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
-        const t = this.board.get(r, c)!;
+        const t = this.board.get(r, c);
+        if (!t || !this.board.isOpen(r, c)) continue;
         const v = this.views.get(t.id)!;
         const { x, y } = this.cellXY(r, c);
         moves.push(tweenP(this, { targets: v, x, y, scale: 1, angle: 0, duration: 380, delay: (r + c) * 12, ease: 'Back.easeOut' }));
@@ -757,6 +954,7 @@ export class GameScene extends Phaser.Scene {
         clearPromises.push(this.popOut(v));
       }
     }
+    this.playHits(step.hits);
     if (step.cleared.length) this.floatScore(sx / step.cleared.length, sy / step.cleared.length, step.score);
     if (step.combo >= 2) this.comboText(step.combo);
     if (step.combo >= 3) this.cameras.main.shake(160, Math.min(0.012, 0.003 * step.combo));
@@ -806,9 +1004,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Coin flies from the board into its goal slot; returns false if this colour isn't a pending goal. */
   private flyToGoal(color: number, x: number, y: number): boolean {
-    const goal = this.level.goal;
-    if (goal.type !== 'collect') return false;
-    const idx = goal.items.findIndex((it) => COINS.indexOf(it.coin) === color);
+    const idx = this.slots.findIndex((s) => s.coin === color);
     if (idx < 0 || this.goalDone[idx]) return false;
     const icon = this.goalIcons[idx];
     const f = this.add.image(x, y, `coin-${COINS[color]}`).setDisplaySize(52, 52).setDepth(120);
@@ -944,12 +1140,12 @@ export class GameScene extends Phaser.Scene {
   private goalMet(): boolean {
     const goal = this.level.goal;
     if (goal.type === 'score') return this.score >= goal.target;
-    return goal.items.every((it) => this.collected[COINS.indexOf(it.coin)] >= it.count);
+    return this.slots.every((s) => this.slotLeft(s) === 0);
   }
 
   private async afterMove(): Promise<void> {
     const goal = this.level.goal;
-    if (goal.type === 'collect' && this.goalMet()) return this.win();
+    if (goal.type !== 'score' && this.goalMet()) return this.win();
     if (goal.type === 'score' && this.goalMet() && !this.scoreGoalAnnounced && this.movesLeft > 0) {
       this.scoreGoalAnnounced = true;
       toast(this, '目标达成！继续冲击更多星星', this.by + 330, '#27e07a');
@@ -1070,10 +1266,10 @@ export class GameScene extends Phaser.Scene {
     else
       remain =
         '还差 ' +
-        goal.items
-          .map((it) => ({ it, left: it.count - this.collected[COINS.indexOf(it.coin)] }))
+        this.slots
+          .map((sl) => ({ sl, left: this.slotLeft(sl) }))
           .filter((x) => x.left > 0)
-          .map((x) => `${COIN_NAMES[x.it.coin]}×${x.left}`)
+          .map((x) => `${x.sl.name}×${x.left}`)
           .join('、');
     box.add(text(this, 0, -160, remain, 34));
     box.add(starRow(this, 0, -80, 0, 70, 10));
@@ -1137,9 +1333,10 @@ export class GameScene extends Phaser.Scene {
       for (let c = 0; c < COLS; c++) {
         const t = this.board.get(r, c);
         if (!t) {
-          problems.push(`hole ${r},${c}`);
+          if (this.board.crate[r][c] <= 0) problems.push(`hole ${r},${c}`);
           continue;
         }
+        if (this.board.crate[r][c] > 0) problems.push(`tile inside crate ${r},${c}`);
         seen.add(t.id);
         const v = this.views.get(t.id);
         const { x, y } = this.cellXY(r, c);
