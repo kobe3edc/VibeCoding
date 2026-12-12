@@ -1,23 +1,12 @@
-import Phaser from 'phaser';
-import { BootScene } from './scenes/BootScene';
-import { MenuScene } from './scenes/MenuScene';
-import { MapScene } from './scenes/MapScene';
-import { GameScene } from './scenes/GameScene';
-import { H, W } from './ui';
+// Tiny entry: the HTML loading screen paints immediately while the game chunk (Phaser) downloads.
+import { apply, measure } from './viewport';
+import { setBootProgress } from './boot-screen';
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'app',
-  width: W,
-  height: H,
-  backgroundColor: '#0b0620',
-  scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-  },
-  input: { activePointers: 1 },
-  render: { antialias: true },
-  scene: [BootScene, MenuScene, MapScene, GameScene],
-});
-
-if (import.meta.env.DEV) (window as unknown as { __phaser?: Phaser.Game }).__phaser = game;
+apply(measure());
+setBootProgress(0.1);
+import('./game')
+  .then(({ startGame }) => {
+    setBootProgress(0.4);
+    startGame();
+  })
+  .catch(() => setBootProgress(0, '加载失败，请刷新重试'));

@@ -1,4 +1,4 @@
-// Converts AI-generated icons (drawn on pure black) into transparent PNGs.
+// Converts AI-generated icons (drawn on pure black) into transparent WebP images.
 // Usage: node scripts/process-icons.mjs <srcDir> <outDir> [size]
 import sharp from 'sharp';
 import { mkdirSync, readdirSync } from 'node:fs';
@@ -30,7 +30,7 @@ for (const file of readdirSync(src).filter((f) => /\.(jpe?g|png)$/i.test(f))) {
   }
   const name = basename(file, extname(file));
   await sharp(rgba, { raw: { width: SIZE, height: SIZE, channels: 4 } })
-    .png({ compressionLevel: 9 })
-    .toFile(join(out, `${name}.png`));
-  console.log('wrote', join(out, `${name}.png`));
+    .webp({ quality: 85, alphaQuality: 90, effort: 6 })
+    .toFile(join(out, `${name}.webp`));
+  console.log('wrote', join(out, `${name}.webp`));
 }

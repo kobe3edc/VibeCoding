@@ -133,13 +133,21 @@ export function startMusic(): void {
   let i = 0;
   const beat = 0.28;
   const tick = () => {
-    if (!musicGain) return;
+    if (!musicGain || ctx?.state !== 'running') return;
     const root = ROOTS[Math.floor(i / 16) % ROOTS.length];
     tone(root * Math.pow(2, MELODY[i % 16] / 12) * 2, beat * 0.9, { type: 'triangle', vol: 0.5, dest: musicGain });
     if (i % 4 === 0) tone(root / 2, beat * 3.5, { type: 'sine', vol: 0.7, dest: musicGain });
     i++;
   };
   musicTimer = window.setInterval(tick, beat * 1000);
+}
+
+export function suspendAudio(): void {
+  if (ctx && ctx.state === 'running') void ctx.suspend();
+}
+
+export function resumeAudio(): void {
+  if (ctx && ctx.state === 'suspended') void ctx.resume();
 }
 
 export function stopMusic(): void {

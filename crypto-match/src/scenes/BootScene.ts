@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { COINS } from '../data/levels';
-import { NEON, W, H, text } from '../ui';
+import { NEON } from '../ui';
+import { hideBoot, setBootProgress } from '../boot-screen';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -8,16 +9,16 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload(): void {
-    const bar = this.add.rectangle(W / 2 - 200, H / 2, 0, 12, NEON.cyan).setOrigin(0, 0.5);
-    text(this, W / 2, H / 2 - 50, '加载中…', 32);
-    this.load.on('progress', (p: number) => (bar.width = 400 * p));
-    for (const coin of COINS) this.load.image(`coin-${coin}`, `assets/coins/${coin}.png`);
-    for (const prop of ['hammer', 'shuffle', 'plus5']) this.load.image(`prop-${prop}`, `assets/props/${prop}.png`);
+    this.load.on('progress', (p: number) => setBootProgress(0.4 + p * 0.55));
+    for (const coin of COINS) this.load.image(`coin-${coin}`, `assets/coins/${coin}.webp`);
+    for (const prop of ['hammer', 'shuffle', 'plus5']) this.load.image(`prop-${prop}`, `assets/props/${prop}.webp`);
   }
 
   create(): void {
     this.makeTextures();
+    setBootProgress(1);
     this.scene.start('Menu');
+    hideBoot();
   }
 
   private makeTextures(): void {
@@ -97,6 +98,16 @@ export class BootScene extends Phaser.Scene {
     g.fillCircle(32, 45, 5);
     g.fillRect(30, 45, 4, 9);
     g.generateTexture('lock', 64, 64);
+
+    // Fingertip marker for the tutorial.
+    g.clear();
+    g.fillStyle(0xffffff, 0.22);
+    g.fillCircle(40, 40, 38);
+    g.lineStyle(4, NEON.cyan, 1);
+    g.strokeCircle(40, 40, 30);
+    g.fillStyle(0xffffff, 0.95);
+    g.fillCircle(40, 40, 20);
+    g.generateTexture('touch', 80, 80);
     g.destroy();
 
     // Rainbow tile: conic gradient orb.
